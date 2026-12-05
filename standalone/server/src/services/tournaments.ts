@@ -12,7 +12,12 @@ import type {
   Stage,
   Tournament,
 } from '@pipod/shared'
-import { isOpenTournament, PHASE_SETUP_ERRORS } from '@pipod/shared'
+import {
+  computeStandings,
+  isOpenTournament,
+  knockoutFinale,
+  PHASE_SETUP_ERRORS,
+} from '@pipod/shared'
 import { db } from '../db/client'
 import {
   floorSessions,
@@ -27,7 +32,7 @@ import {
   tournaments,
 } from '../db/schema'
 import { repo } from '../repo'
-import { computeStandings, generateRoundRobin, generateSingleElimination } from '../engine'
+import { generateRoundRobin, generateSingleElimination } from '../engine'
 import { log } from '../logger'
 import { resolveByes } from './matches'
 import { deriveTournamentStatus, syncTournamentStatus } from './tournamentStatus'
@@ -257,13 +262,13 @@ export function advancePhases(tournamentId: string): Match[] {
 }
 
 /**
- * Winner of the knockout final — the one match the bracket feeds into and nothing
+ * Winner of the knockout final — the match the bracket's winners feed into and nothing
  * follows. Null while it is undecided, and for a group-only tournament.
  */
 export function tournamentChampion(tournamentId: string): Participant | null {
   const knockout = repo.getKnockoutStage(tournamentId)
   if (!knockout) return null
-  const final = repo.listStageMatches(knockout.id).find((m) => m.nextMatchId === null)
+  const { final } = knockoutFinale(repo.listStageMatches(knockout.id))
   if (!final?.winnerId) return null
   return repo.listParticipants(tournamentId).find((p) => p.id === final.winnerId) ?? null
 }
@@ -360,7 +365,6 @@ function generateStage(stage: Stage): Match[] {
 
     const bracket = generateSingleElimination(seedIds)
     const idByLocal = new Map(bracket.map((m) => [m.localId, nanoid()] as const))
-    const finalRound = Math.max(...bracket.map((m) => m.round))
 
     for (const m of bracket) {
       insertMatch(
@@ -368,12 +372,14 @@ function generateStage(stage: Stage): Match[] {
         {
           round: m.round,
           slot: m.slot,
-          bestOf: knockoutRoundBestOf(stage, finalRound - m.round),
+          bestOf: knockoutRoundBestOf(stage, m.roundsFromEnd),
           participantAId: m.aId,
           participantBId: m.bId,
           status: m.aId && m.bId ? 'ready' : 'pending',
           nextMatchId: m.nextLocalId ? idByLocal.get(m.nextLocalId)! : null,
           nextSlot: m.nextSlot,
+          loserNextMatchId: m.loserNextLocalId ? idByLocal.get(m.loserNextLocalId)! : null,
+          loserNextSlot: m.loserNextSlot,
         },
         idByLocal.get(m.localId)!,
       )
@@ -413,7 +419,12 @@ export function knockoutRoundBestOf(stage: KnockoutStage, roundsFromEnd: number)
 function insertMatch(
   stage: Stage,
   fields: Pick<Match, 'round' | 'slot' | 'participantAId' | 'participantBId' | 'status'> &
-    Partial<Pick<Match, 'groupId' | 'nextMatchId' | 'nextSlot' | 'bestOf'>>,
+    Partial<
+      Pick<
+        Match,
+        'groupId' | 'nextMatchId' | 'nextSlot' | 'loserNextMatchId' | 'loserNextSlot' | 'bestOf'
+      >
+    >,
   id: string = nanoid(),
 ): void {
   db.insert(matches)
@@ -436,6 +447,8 @@ function insertMatch(
       winnerId: null,
       nextMatchId: fields.nextMatchId ?? null,
       nextSlot: fields.nextSlot ?? null,
+      loserNextMatchId: fields.loserNextMatchId ?? null,
+      loserNextSlot: fields.loserNextSlot ?? null,
     })
     .run()
 }

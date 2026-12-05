@@ -2,13 +2,12 @@
 // over REST, then keeps it live via socket.io (snapshots refresh detail; per-match
 // updates and live scores patch in place without a refetch).
 import { computed, ref, shallowRef } from 'vue'
-import type { LiveMatchState, Match, Participant, Standing, TournamentDetail } from '@pipod/shared'
+import type { LiveMatchState, Match, Participant, TournamentDetail } from '@pipod/shared'
 import { api } from './api'
 import { createSocket, type ConsoleSocket } from './socket'
 
 export function useTournamentFeed() {
   const detail = ref<TournamentDetail | null>(null)
-  const standings = ref<Standing[]>([])
   const live = ref(new Map<string, LiveMatchState>())
   const connected = ref(false)
   const socket = shallowRef<ConsoleSocket | null>(null)
@@ -54,10 +53,7 @@ export function useTournamentFeed() {
       s.emit('tournament:subscribe', { tournamentId: id })
     })
     s.on('disconnect', () => (connected.value = false))
-    s.on('tournament:state', (snap) => {
-      standings.value = snap.standings
-      void refresh()
-    })
+    s.on('tournament:state', () => void refresh())
     s.on('match:updated', patchMatch)
     s.on('match:live', (state) => {
       const next = new Map(live.value)
@@ -72,5 +68,5 @@ export function useTournamentFeed() {
     currentId = null
   }
 
-  return { detail, standings, live, connected, open, close, refresh, participant, nameOf }
+  return { detail, live, connected, open, close, refresh, participant, nameOf }
 }

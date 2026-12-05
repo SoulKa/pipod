@@ -2,13 +2,14 @@
 import { computed, onMounted, onUnmounted } from 'vue'
 import type { Match } from '@pipod/shared'
 import { useTournamentFeed } from '../feed'
-import { buildBracketRounds, championOf } from '../bracket'
+import { championOf } from '../bracket'
 import { phaseLabel } from '../phases'
+import { groupTables, overallTable } from '../tables'
 import { useMediaQuery } from '../media'
 import { upNextMatches } from '../upNext'
 import { currentPhaseTab, PLAYERS_TAB, ROTATE_MS, TABLE_TAB, useViewerTabs } from '../viewerTabs'
 import IdleBoard from '../components/IdleBoard.vue'
-import PlayerGrid from '../components/PlayerGrid.vue'
+import PlayerRoster from '../components/PlayerRoster.vue'
 import PlayerTag from '../components/PlayerTag.vue'
 import StageCard from '../components/StageCard.vue'
 import StandingsTable from '../components/StandingsTable.vue'
@@ -23,7 +24,7 @@ const props = defineProps<{
 }>()
 
 const feed = useTournamentFeed()
-const { detail, standings, live, connected, nameOf } = feed
+const { detail, live, connected, nameOf } = feed
 
 onMounted(() => feed.open(props.id))
 onUnmounted(() => feed.close())
@@ -32,10 +33,15 @@ provideParticipants(feed)
 
 const liveMatches = computed(() => (detail.value?.matches ?? []).filter((m) => m.status === 'live'))
 
+// A group phase carries one table per group; without one, a single table covers everyone.
+const groups = computed(() => (detail.value ? groupTables(detail.value) : []))
+const overall = computed(() => (detail.value ? overallTable(detail.value) : null))
+
 const stageGroups = computed(() =>
   (detail.value?.stages ?? []).map((stage) => ({
     stage,
     matches: (detail.value?.matches ?? []).filter((m) => m.stageId === stage.id),
+    tables: stage.type === 'group' ? groups.value : [],
   })),
 )
 
@@ -53,7 +59,7 @@ const nothingPlayed = computed(
 const champion = computed(() => {
   if (!isCompleted.value) return null
   const knockout = stageGroups.value.find((s) => s.stage.type === 'knockout')
-  return knockout ? championOf(buildBracketRounds(knockout.matches)) : null
+  return knockout ? championOf(knockout.matches) : null
 })
 
 const remaining = (m: Match, participantId: string | null): number =>
@@ -74,12 +80,30 @@ const wide = useMediaQuery('(min-width: 64rem) and (min-height: 36rem)')
 
 const hasGroupPhase = computed(() => stageGroups.value.some((g) => g.stage.type === 'group'))
 
+const qualifiers = computed(() => {
+  const knockout = detail.value?.stages.find((s) => s.type === 'knockout')
+  return knockout?.type === 'knockout' ? (knockout.qualifiersPerGroup ?? 0) : 0
+})
+
+const currentPhase = computed(() =>
+  currentPhaseTab(detail.value?.stages ?? [], detail.value?.matches ?? []),
+)
+
+/**
+ * While the group phase is played, players look for their group before anything else,
+ * so the player list is split by group. A single group would only add a heading.
+ */
+const rosterGroups = computed(() => {
+  const groupPhase = detail.value?.stages.find((s) => s.type === 'group')
+  return groups.value.length > 1 && currentPhase.value === groupPhase?.id ? groups.value : []
+})
+
 const tabItems = computed(() => {
   const participants = detail.value?.participants.length ?? 0
   return [
     ...stageGroups.value.map(({ stage }) => ({ id: stage.id, label: phaseLabel(stage.type) })),
-    // The group phase tab carries the table; without one it needs its own.
-    ...(participants && !hasGroupPhase.value ? [{ id: TABLE_TAB, label: 'Tabelle' }] : []),
+    // The group phase tab carries the tables; a table over everyone needs its own.
+    ...(participants && overall.value ? [{ id: TABLE_TAB, label: 'Tabelle' }] : []),
     ...(participants ? [{ id: PLAYERS_TAB, label: 'Spieler' }] : []),
   ]
 })
@@ -92,7 +116,7 @@ const {
   cycle,
 } = useViewerTabs({
   tabs: () => tabItems.value.map((t) => t.id),
-  current: () => currentPhaseTab(detail.value?.stages ?? [], detail.value?.matches ?? []),
+  current: () => currentPhase.value,
   enabled: () => wide.value,
 })
 
@@ -179,30 +203,20 @@ const upNext = computed(() => upNextMatches(detail.value?.matches ?? []))
           </button>
         </div>
 
-        <div v-if="activeStage?.stage.type === 'group'" class="outcome-body group-tab">
-          <section class="pd-panel standings-panel">
-            <h2>Tabelle</h2>
-            <StandingsTable :standings="standings" />
-          </section>
-          <StageCard
-            :stage="activeStage.stage"
-            :matches="activeStage.matches"
-            :live="live"
-            :after-groups="false"
-          />
-        </div>
-        <div v-else-if="activeStage" class="outcome-body">
+        <div v-if="activeStage" class="outcome-body">
           <StageCard
             :stage="activeStage.stage"
             :matches="activeStage.matches"
             :live="live"
             :after-groups="hasGroupPhase"
+            :tables="activeStage.tables"
+            :qualifiers="qualifiers"
           />
         </div>
-        <div v-else-if="activeTab === TABLE_TAB" class="outcome-body">
+        <div v-else-if="activeTab === TABLE_TAB && overall" class="outcome-body">
           <section class="pd-panel standings-panel">
             <h2>Tabelle</h2>
-            <StandingsTable :standings="standings" />
+            <StandingsTable :standings="overall" />
           </section>
         </div>
         <div v-else-if="activeTab === PLAYERS_TAB" class="outcome-body">
@@ -210,7 +224,7 @@ const upNext = computed(() => upNextMatches(detail.value?.matches ?? []))
             <p class="pd-muted">
               QR-Code scannen und auf deinen Namen tippen, um ein Foto oder Emoji zu setzen.
             </p>
-            <PlayerGrid :participants="detail.participants" />
+            <PlayerRoster :participants="detail.participants" :groups="rosterGroups" />
           </section>
         </div>
         <div v-else class="outcome-body">
@@ -312,19 +326,19 @@ const upNext = computed(() => upNextMatches(detail.value?.matches ?? []))
           </div>
           <span class="pd-muted">Tippe auf deinen Namen für ein Foto oder Emoji</span>
         </div>
-        <PlayerGrid :participants="detail.participants" />
+        <PlayerRoster :participants="detail.participants" :groups="rosterGroups" />
       </section>
 
-      <div class="overview-lower">
-        <section class="pd-panel standings-panel">
+      <div :class="overall ? 'overview-lower overview-lower--split' : 'overview-lower'">
+        <section v-if="overall" class="pd-panel standings-panel">
           <div class="panel-heading">
             <div>
               <p class="eyebrow">Rangliste</p>
               <h2>Tabelle</h2>
             </div>
-            <span class="pd-muted">{{ standings.length }} Spieler</span>
+            <span class="pd-muted">{{ overall.length }} Spieler</span>
           </div>
-          <StandingsTable :standings="standings" />
+          <StandingsTable :standings="overall" />
         </section>
 
         <section class="stages-area">
@@ -337,12 +351,14 @@ const upNext = computed(() => upNextMatches(detail.value?.matches ?? []))
           </div>
           <div v-if="stageGroups.length" class="stage-grid">
             <StageCard
-              v-for="{ stage, matches } in stageGroups"
+              v-for="{ stage, matches, tables } in stageGroups"
               :key="stage.id"
               :stage="stage"
               :matches="matches"
               :live="live"
               :after-groups="hasGroupPhase"
+              :tables="tables"
+              :qualifiers="qualifiers"
             />
           </div>
           <div v-else class="pd-panel pd-panel--compact">
@@ -530,9 +546,7 @@ const upNext = computed(() => upNextMatches(detail.value?.matches ?? []))
 
 .stage-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
   gap: var(--pd-space-4);
-  align-items: start;
 }
 
 .loading {
@@ -590,11 +604,6 @@ const upNext = computed(() => upNextMatches(detail.value?.matches ?? []))
 
 .overview--wide .standings-panel {
   position: static;
-}
-
-.group-tab {
-  grid-template-columns: minmax(18rem, 1fr) minmax(0, 1.4fr);
-  gap: var(--pd-space-4);
 }
 
 .viewer-tabs {
@@ -747,7 +756,8 @@ const upNext = computed(() => upNextMatches(detail.value?.matches ?? []))
 }
 
 @media (min-width: 75rem) {
-  .overview-lower {
+  /* The table over everyone sits beside the phases; group tables live inside them. */
+  .overview-lower--split {
     grid-template-columns: minmax(20rem, 0.8fr) minmax(0, 2fr);
   }
 

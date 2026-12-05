@@ -3,8 +3,15 @@
 // any tournament, not one expected outcome. Seeds are fixed, so every run is reproducible;
 // raise RUNS locally to search wider.
 import { beforeEach, describe, expect, it } from 'vitest'
-import type { ConfigurePhasesInput, Match, Participant } from '@pipod/shared'
-import { computeStandings } from '../engine'
+import {
+  computeStandings,
+  exits,
+  knockoutFinale,
+  type ConfigurePhasesInput,
+  type Match,
+  type Participant,
+} from '@pipod/shared'
+import { THIRD_PLACE_MIN_SEEDS } from '../engine'
 import { resetDb } from '../test/db'
 import { groupPhase, knockoutPhase } from '../test/phases'
 import { repo } from '../repo'
@@ -155,13 +162,20 @@ function playRandomTournament(seed: number): void {
   expect(repo.getTournament(tournament.id)!.status).toBe('completed')
   for (const m of all) {
     expect([m.participantAId, m.participantBId]).toContain(m.winnerId)
-    if (!m.nextMatchId) continue
-    // Every winner moved on into the slot its bracket link names.
-    const next = repo.getMatch(m.nextMatchId)!
-    expect(m.nextSlot === 'a' ? next.participantAId : next.participantBId).toBe(m.winnerId)
+    // Every winner, and every semi-final loser, moved on into the slot its link names.
+    for (const exit of exits(m)) {
+      const next = repo.getMatch(exit.to)!
+      expect(exit.playerId).not.toBeNull()
+      expect(exit.slot === 'a' ? next.participantAId : next.participantBId).toBe(exit.playerId)
+    }
   }
   if (knockout) {
-    expect(all.filter((m) => m.stageId === knockout.id && !m.nextMatchId)).toHaveLength(1)
+    const bracket = all.filter((m) => m.stageId === knockout.id)
+    const ends = bracket.filter((m) => !m.nextMatchId)
+    const seeded = playersOf(firstRound(bracket)).length
+    // The final, plus the third-place match once there are four to send on.
+    expect(ends).toHaveLength(seeded >= THIRD_PLACE_MIN_SEEDS ? 2 : 1)
+    expect(knockoutFinale(bracket).final).not.toBeNull()
   }
 }
 

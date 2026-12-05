@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import type { Match } from '@pipod/shared'
+import { knockoutFinale, type Match } from '@pipod/shared'
 import { resetDb } from '../test/db'
-import { groupOnly } from '../test/phases'
+import { groupOnly, knockoutOnly } from '../test/phases'
 import { repo } from '../repo'
 import { addParticipant, createFloor, createTournament, startTournament } from './tournaments'
-import { assignMatchFloor, reorderFloorQueue } from './matches'
+import { assignMatchFloor, reorderFloorQueue, reportLeg } from './matches'
 import { maybeAutoAssign, runAutoAssign, setAutoAssign } from './scheduler'
 
 /** Round-robin group stage with `count` players (best-of-1, single group). */
@@ -52,6 +52,24 @@ describe('runAutoAssign', () => {
 
     // Every remaining match shares a player with the one scheduled match → only one fits.
     expect(repo.listFloorQueue(floor.id)).toHaveLength(1)
+  })
+})
+
+describe('knockout finale', () => {
+  beforeEach(resetDb)
+
+  it('queues the third-place match ahead of the final', () => {
+    const tournament = createTournament('T')
+    for (let i = 0; i < 4; i++) addParticipant(tournament.id, `P${i}`, i + 1)
+    const drawn = startTournament(tournament.id, knockoutOnly())
+    drawn.filter((m) => m.round === 0).forEach((m) => reportLeg(m.id, 0, m.participantAId!))
+    const floor = createFloor(tournament.id, 'A')
+
+    runAutoAssign(tournament.id)
+
+    // The two matches share no player, so both queue on the one board — third place first.
+    const { thirdPlace, final } = knockoutFinale(repo.listMatches(tournament.id))
+    expect(repo.listFloorQueue(floor.id).map((m) => m.id)).toEqual([thirdPlace!.id, final!.id])
   })
 })
 

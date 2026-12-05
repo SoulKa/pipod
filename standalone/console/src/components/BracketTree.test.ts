@@ -33,6 +33,8 @@ function match(over: Partial<Match> = {}): Match {
     winnerId: null,
     nextMatchId: null,
     nextSlot: null,
+    loserNextMatchId: null,
+    loserNextSlot: null,
     ...over,
   }
 }
@@ -46,8 +48,22 @@ const participantOf = (id: string | null): Participant | undefined =>
 /** A four-player bracket: two semi-finals feeding one final. */
 function semisAndFinal(over: { final?: Partial<Match> } = {}): Match[] {
   return [
-    match({ id: 's0', round: 0, slot: 0, participantAId: 'pA', participantBId: 'pB' }),
-    match({ id: 's1', round: 0, slot: 1, participantAId: 'pC', participantBId: 'pD' }),
+    match({
+      id: 's0',
+      round: 0,
+      slot: 0,
+      participantAId: 'pA',
+      participantBId: 'pB',
+      nextMatchId: 'f',
+    }),
+    match({
+      id: 's1',
+      round: 0,
+      slot: 1,
+      participantAId: 'pC',
+      participantBId: 'pD',
+      nextMatchId: 'f',
+    }),
     match({ id: 'f', round: 1, slot: 0, status: 'pending', ...over.final }),
   ]
 }
@@ -103,6 +119,36 @@ describe('BracketTree rendering', () => {
       }),
     )
     expect(decided.find('.champion').text()).toContain('Anna')
+  })
+
+  it('shows the third-place match apart from the tree, not as a column of the final', () => {
+    const matches = [
+      ...semisAndFinal({
+        final: { status: 'completed', winnerId: 'pA', participantAId: 'pA', participantBId: 'pC' },
+      }).map((m) => (m.round === 0 ? { ...m, loserNextMatchId: 'p3' } : m)),
+      match({
+        id: 'p3',
+        round: 1,
+        slot: 0,
+        participantAId: 'pB',
+        participantBId: 'pD',
+        status: 'completed',
+        winnerId: 'pD',
+      }),
+    ]
+    const tree = mountTree(matches)
+
+    expect(tree.findAll('.round-label').map((n) => n.text())).toEqual([
+      'Halbfinale',
+      'Finale',
+      'Spiel um Platz 3',
+    ])
+    // The final's row still holds just the final, so the connectors line up.
+    expect(tree.findAll('.round-row')[1]!.findAll('.match')).toHaveLength(1)
+    const third = tree.find('.third-place')
+    expect(third.find('.side.win').text()).toContain('Dee')
+    // And the third-place winner is not taken for the champion.
+    expect(tree.find('.champion').text()).toContain('Anna')
   })
 
   it('prefers the live mirror over persisted legs for a live match', () => {

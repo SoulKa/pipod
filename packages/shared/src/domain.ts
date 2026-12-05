@@ -145,6 +145,72 @@ export interface Match {
   /** Bracket progression: the match the winner advances into, and which slot. */
   nextMatchId: string | null
   nextSlot: BracketSlot | null
+  /** Where the loser goes on to play: the semi-finals send theirs to the third-place match. */
+  loserNextMatchId: string | null
+  loserNextSlot: BracketSlot | null
+}
+
+/** The player a decided match knocks out; null before a winner, and for a bye. */
+export function loserOf(match: Match): string | null {
+  if (!match.winnerId) return null
+  return match.winnerId === match.participantAId ? match.participantBId : match.participantAId
+}
+
+/** One way out of a match: who goes on, and into which slot of which match. */
+export interface MatchExit {
+  to: string
+  slot: BracketSlot
+  /** Null until the match is decided — and for a bye's loser, who doesn't exist. */
+  playerId: string | null
+  role: 'winner' | 'loser'
+}
+
+/**
+ * Where a match's players go next: its winner on through the bracket, and — from a
+ * semi-final — its loser to the third-place match.
+ */
+export function exits(match: Match): MatchExit[] {
+  const out: MatchExit[] = []
+  if (match.nextMatchId && match.nextSlot) {
+    out.push({
+      to: match.nextMatchId,
+      slot: match.nextSlot,
+      playerId: match.winnerId,
+      role: 'winner',
+    })
+  }
+  if (match.loserNextMatchId && match.loserNextSlot) {
+    out.push({
+      to: match.loserNextMatchId,
+      slot: match.loserNextSlot,
+      playerId: loserOf(match),
+      role: 'loser',
+    })
+  }
+  return out
+}
+
+/** The two matches a knockout bracket ends in. */
+export interface KnockoutFinale {
+  /** The match the bracket's winners feed into; its winner is the champion. */
+  final: Match | null
+  /** Played between the semi-final losers; null for a bracket too small to have one. */
+  thirdPlace: Match | null
+}
+
+/**
+ * Find a knockout stage's final and third-place match. Nothing follows either, so they
+ * are told apart by who feeds them: the third-place match is fed by losers, not winners.
+ */
+export function knockoutFinale(stageMatches: readonly Match[]): KnockoutFinale {
+  const fedByLosers = new Set(stageMatches.map((m) => m.loserNextMatchId))
+  const finale: KnockoutFinale = { final: null, thirdPlace: null }
+  for (const m of stageMatches) {
+    if (m.nextMatchId !== null) continue
+    if (fedByLosers.has(m.id)) finale.thirdPlace = m
+    else finale.final = m
+  }
+  return finale
 }
 
 export interface Leg {

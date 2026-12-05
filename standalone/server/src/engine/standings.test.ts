@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { Match } from '@pipod/shared'
-import { computeStandings, POINTS_PER_WIN } from './standings'
+import { computeStandings, POINTS_PER_WIN, type Match } from '@pipod/shared'
 
 /** Build a completed match; override only the fields a case cares about. */
 function match(over: Partial<Match>): Match {
@@ -24,6 +23,8 @@ function match(over: Partial<Match>): Match {
     winnerId: null,
     nextMatchId: null,
     nextSlot: null,
+    loserNextMatchId: null,
+    loserNextSlot: null,
     ...over,
   }
 }

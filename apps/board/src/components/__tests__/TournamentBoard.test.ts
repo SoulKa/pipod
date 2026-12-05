@@ -76,6 +76,8 @@ const MATCH: Match = {
   winnerId: null,
   nextMatchId: null,
   nextSlot: null,
+  loserNextMatchId: null,
+  loserNextSlot: null,
 }
 
 const PARTICIPANTS: MatchSeats = [
@@ -365,6 +367,22 @@ describe('TournamentBoard starting player', () => {
     expect(starterButtons(wrapper).map((b) => b.text())).toEqual(['Alice', 'Bob'])
     // Nothing is committed until someone picks, so a reload just asks again.
     expect(socket.events('board:snapshot')).toHaveLength(0)
+  })
+
+  it('starts straight from the intro when a player is tapped there', async () => {
+    const { wrapper, socket } = await mountBoard()
+    socket.fire('match:assigned', { match: MATCH, participants: PARTICIPANTS })
+    await flushPromises()
+    await waitOutGuard(wrapper)
+    await wrapper.find('button[aria-label="Bob beginnt"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).not.toContain('Wer beginnt?')
+    const saved = socket.events('board:snapshot').at(-1)!.args[0] as {
+      snapshot: BoardGameSnapshot
+    }
+    expect(saved.snapshot.currentPlayerIndex).toBe(1)
+    expect(saved.snapshot.tournament?.firstLegStarter).toBe(1)
   })
 
   it('starts the leg with the chosen seat and records the choice', async () => {

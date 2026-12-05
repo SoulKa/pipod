@@ -87,3 +87,12 @@
     padding: var(--pd-space-4);
   }
 }
+
+/* "Gruppe A" over whatever belongs to a group: its table, its players. */
+.group-name {
+  color: var(--pd-accent);
+  font-size: 0.8rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}

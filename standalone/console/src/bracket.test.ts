@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Match } from '@pipod/shared'
-import { activeRoundIndex, buildBracketRounds, championOf } from './bracket'
+import { activeRoundIndex, buildBracketRounds, championOf, knockoutRoundLabels } from './bracket'
 
 function match(over: Partial<Match> = {}): Match {
   return {
@@ -23,17 +23,28 @@ function match(over: Partial<Match> = {}): Match {
     winnerId: null,
     nextMatchId: null,
     nextSlot: null,
+    loserNextMatchId: null,
+    loserNextSlot: null,
     ...over,
   }
 }
 
-/** A single-elimination bracket for `size` players: rounds log2(size)..0, all pending. */
+/** A single-elimination bracket for `size` players, each match linked to its parent. */
 function bracket(size: number): Match[] {
   const out: Match[] = []
   for (let round = 0; 2 ** (round + 1) <= size; round++) {
     const count = size / 2 ** (round + 1)
     for (let slot = 0; slot < count; slot++) {
-      out.push(match({ id: `R${round}M${slot}`, round, slot }))
+      const isFinal = count === 1
+      out.push(
+        match({
+          id: `R${round}M${slot}`,
+          round,
+          slot,
+          nextMatchId: isFinal ? null : `R${round + 1}M${Math.floor(slot / 2)}`,
+          nextSlot: isFinal ? null : slot % 2 ? 'b' : 'a',
+        }),
+      )
     }
   }
   return out
@@ -78,21 +89,47 @@ describe('buildBracketRounds', () => {
   })
 })
 
-describe('championOf', () => {
-  it('is null while the final is still open', () => {
-    expect(championOf(buildBracketRounds(bracket(4)))).toBeNull()
+describe('third-place match', () => {
+  /** Four players: the semi-final losers meet in `p3`, played ahead of the final. */
+  function withThirdPlace(): Match[] {
+    const matches = bracket(4).map((m) =>
+      m.round === 0 ? { ...m, loserNextMatchId: 'p3', loserNextSlot: m.slot ? 'b' : 'a' } : m,
+    ) as Match[]
+    return [...matches, match({ id: 'p3', round: 1, slot: 0 })]
+  }
+
+  it('is kept out of the tree, and never taken for the final', () => {
+    const matches = withThirdPlace().map((m) =>
+      m.id === 'p3' || m.id === 'R1M0' ? { ...m, status: 'completed' as const } : m,
+    )
+    matches.find((m) => m.id === 'p3')!.winnerId = 'pC'
+    matches.find((m) => m.id === 'R1M0')!.winnerId = 'pA'
+
+    const rounds = buildBracketRounds(matches)
+    expect(rounds.map((r) => r.matches.map((m) => m.id))).toEqual([['R0M0', 'R0M1'], ['R1M0']])
+    expect(championOf(matches)).toBe('pA')
   })
 
-  it('is the winner of the last round once decided', () => {
-    const matches = bracket(4)
-    matches[matches.length - 1] = match({
-      id: 'final',
-      round: 1,
-      slot: 0,
-      status: 'completed',
-      winnerId: 'pA',
-    })
-    expect(championOf(buildBracketRounds(matches))).toBe('pA')
+  it('names each match for a schedule', () => {
+    const labels = knockoutRoundLabels(withThirdPlace())
+    expect(['R0M0', 'R1M0', 'p3'].map((id) => labels.get(id))).toEqual([
+      'Halbfinale',
+      'Finale',
+      'Spiel um Platz 3',
+    ])
+  })
+})
+
+describe('championOf', () => {
+  it('is null while the final is still open', () => {
+    expect(championOf(bracket(4))).toBeNull()
+  })
+
+  it('is the winner of the final once decided', () => {
+    const matches = bracket(4).map((m) =>
+      m.id === 'R1M0' ? { ...m, status: 'completed' as const, winnerId: 'pA' } : m,
+    )
+    expect(championOf(matches)).toBe('pA')
   })
 })
 

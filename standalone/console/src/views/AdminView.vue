@@ -509,7 +509,7 @@ onUnmounted(() => feed.close())
                     <option v-for="n in COUNT_OPTIONS" :key="n" :value="n">{{ n }}</option>
                   </select>
                 </label>
-                <label>
+                <label title="Gilt auch für das Spiel um Platz 3">
                   <span>Halbfinale</span>
                   <select
                     v-model="phaseForm.knockout.semifinalBestOf"

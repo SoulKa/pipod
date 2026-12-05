@@ -16,6 +16,12 @@ const OUT_MODE_LABELS: Record<OutMode, string> = {
 
 export const outModeLabel = (mode: OutMode): string => OUT_MODE_LABELS[mode] ?? mode
 
+/**
+ * The server names groups in English ("Group A"); the console speaks German. Anything it
+ * doesn't recognise is shown as is.
+ */
+export const groupLabel = (name: string): string => name.replace(/^Group\b/, 'Gruppe')
+
 /** Match lengths the setup offers; odd, so a match can't end level. */
 export const BEST_OF_OPTIONS = [1, 3, 5, 7, 9, 11]
 

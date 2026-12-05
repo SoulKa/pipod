@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { configurePhasesSchema } from '@pipod/shared'
+import { configurePhasesSchema, knockoutFinale } from '@pipod/shared'
 import { resetDb } from '../test/db'
 import {
   groupOnly,
@@ -155,7 +155,7 @@ describe('startTournament', () => {
     const { tournament, players } = withPlayers(4)
     const matches = startTournament(tournament.id, knockoutOnly())
 
-    expect(matches).toHaveLength(3) // 2 first-round + final
+    expect(matches).toHaveLength(4) // 2 first-round + final + third place
     const round0 = matches.filter((m) => m.round === 0)
     // Top seed (1) meets lowest seed (4) in the first match.
     expect(round0[0]).toMatchObject({
@@ -307,7 +307,7 @@ describe('deleteParticipant', () => {
 describe('knockout round lengths', () => {
   beforeEach(resetDb)
 
-  /** Best-of of every bracket match, by round. */
+  /** Best-of of every bracket match, by round; the final's round opens with third place. */
   function bestOfByRound(tournamentId: string): Record<number, number[]> {
     const knockout = repo.getKnockoutStage(tournamentId)!
     const byRound: Record<number, number[]> = {}
@@ -318,26 +318,27 @@ describe('knockout round lengths', () => {
   it('plays every round over the phase best-of when nothing is overridden', () => {
     const { tournament } = withPlayers(8)
     startTournament(tournament.id, knockoutOnly({ bestOf: 3 }))
-    expect(bestOfByRound(tournament.id)).toEqual({ 0: [3, 3, 3, 3], 1: [3, 3], 2: [3] })
+    expect(bestOfByRound(tournament.id)).toEqual({ 0: [3, 3, 3, 3], 1: [3, 3], 2: [3, 3] })
   })
 
   it('gives the semi-finals and the final their own length', () => {
     const { tournament } = withPlayers(8)
     startTournament(tournament.id, knockoutOnly({ bestOf: 3, semifinalBestOf: 5, finalBestOf: 7 }))
-    expect(bestOfByRound(tournament.id)).toEqual({ 0: [3, 3, 3, 3], 1: [5, 5], 2: [7] })
+    // The third-place match is played between semi-finalists, over their length.
+    expect(bestOfByRound(tournament.id)).toEqual({ 0: [3, 3, 3, 3], 1: [5, 5], 2: [5, 7] })
   })
 
   it('overrides only the rounds that are set', () => {
     const { tournament } = withPlayers(4)
     startTournament(tournament.id, knockoutOnly({ bestOf: 1, finalBestOf: 5 }))
-    expect(bestOfByRound(tournament.id)).toEqual({ 0: [1, 1], 1: [5] })
+    expect(bestOfByRound(tournament.id)).toEqual({ 0: [1, 1], 1: [1, 5] })
   })
 
   it('counts from the end, so a bracket with byes still finds its final', () => {
     // Five players fill an eight-slot bracket: three rounds, some first-round byes.
     const { tournament } = withPlayers(5)
     startTournament(tournament.id, knockoutOnly({ bestOf: 1, semifinalBestOf: 3, finalBestOf: 5 }))
-    expect(bestOfByRound(tournament.id)).toMatchObject({ 1: [3, 3], 2: [5] })
+    expect(bestOfByRound(tournament.id)).toMatchObject({ 1: [3, 3], 2: [3, 5] })
   })
 
   it('makes a lone match the final, with no semi-finals to apply', () => {
@@ -363,7 +364,7 @@ describe('knockout round lengths', () => {
     groupMatches.forEach((m) => reportLeg(m.id, 0, m.participantAId!))
     advancePhases(tournament.id)
 
-    expect(bestOfByRound(tournament.id)).toEqual({ 0: [3, 3], 1: [5] })
+    expect(bestOfByRound(tournament.id)).toEqual({ 0: [3, 3], 1: [3, 5] })
   })
 
   it('stores the overrides, and older clients that omit them get none', () => {
@@ -402,5 +403,65 @@ describe('tournamentChampion', () => {
     reportLeg(only!.id, 0, only!.participantAId!)
 
     expect(tournamentChampion(tournament.id)).toBeNull()
+  })
+})
+
+describe('third-place match', () => {
+  beforeEach(resetDb)
+
+  /** A four-player knockout: two semi-finals, the final and the third-place match. */
+  function fourPlayerBracket() {
+    const { tournament, players } = withPlayers(4)
+    const drawn = startTournament(tournament.id, knockoutOnly({ bestOf: 1 }))
+    const semis = drawn.filter((m) => m.round === 0)
+    const { final, thirdPlace } = knockoutFinale(drawn)
+    return { tournament, players, semis, final: final!, thirdPlace: thirdPlace! }
+  }
+
+  it('is drawn ahead of the final, so it is played first', () => {
+    const { final, thirdPlace } = fourPlayerBracket()
+    expect([thirdPlace.slot, final.slot]).toEqual([0, 1])
+  })
+
+  it('waits for both semi-final losers, then is ready to play', () => {
+    const { semis, thirdPlace } = fourPlayerBracket()
+    expect(thirdPlace.status).toBe('pending')
+
+    reportLeg(semis[0]!.id, 0, semis[0]!.participantAId!)
+    expect(repo.getMatch(thirdPlace.id)).toMatchObject({
+      participantAId: semis[0]!.participantBId,
+      participantBId: null,
+      status: 'pending',
+    })
+
+    const { changed } = reportLeg(semis[1]!.id, 0, semis[1]!.participantBId!)
+    expect(repo.getMatch(thirdPlace.id)).toMatchObject({
+      participantAId: semis[0]!.participantBId,
+      participantBId: semis[1]!.participantAId,
+      status: 'ready',
+    })
+    // Reported back, so the caller broadcasts it alongside the final.
+    expect(changed.map((m) => m.id)).toEqual(expect.arrayContaining([semis[1]!.id, thirdPlace.id]))
+  })
+
+  it('crowns the final winner, not the winner of third place', () => {
+    const { tournament, semis, final, thirdPlace } = fourPlayerBracket()
+    semis.forEach((m) => reportLeg(m.id, 0, m.participantAId!))
+    reportLeg(thirdPlace.id, 0, repo.getMatch(thirdPlace.id)!.participantAId!)
+    expect(tournamentChampion(tournament.id)).toBeNull()
+
+    const decided = repo.getMatch(final.id)!
+    reportLeg(final.id, 0, decided.participantBId!)
+    expect(tournamentChampion(tournament.id)?.id).toBe(decided.participantBId)
+  })
+
+  it('keeps the tournament running until it is played', () => {
+    const { tournament, semis, final, thirdPlace } = fourPlayerBracket()
+    semis.forEach((m) => reportLeg(m.id, 0, m.participantAId!))
+    reportLeg(final.id, 0, repo.getMatch(final.id)!.participantAId!)
+    expect(repo.getTournament(tournament.id)!.status).toBe('active')
+
+    reportLeg(thirdPlace.id, 0, repo.getMatch(thirdPlace.id)!.participantAId!)
+    expect(repo.getTournament(tournament.id)!.status).toBe('completed')
   })
 })

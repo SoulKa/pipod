@@ -14,7 +14,6 @@ const detail = ref<TournamentDetail | null>(null)
 vi.mock('../feed', () => ({
   useTournamentFeed: () => ({
     detail,
-    standings: ref([]),
     live: ref(new Map<string, LiveMatchState>()),
     connected: ref(true),
     open: vi.fn(),
@@ -54,6 +53,8 @@ function match(over: Partial<Match> = {}): Match {
     winnerId: null,
     nextMatchId: null,
     nextSlot: null,
+    loserNextMatchId: null,
+    loserNextSlot: null,
     ...over,
   }
 }
@@ -89,6 +90,39 @@ function setDetail(status: TournamentStatus, stages: Stage[], matches: Match[]):
   }
 }
 
+/**
+ * A drawn group phase of four, split into two groups — Anna and Ben, Cara and Dee —
+ * where Ben has beaten Anna.
+ */
+function setTwoGroups(): void {
+  setDetail(
+    'active',
+    [stage('group'), { ...stage(), qualifiersPerGroup: 1 } as Stage],
+    [
+      match({
+        id: 'g1',
+        stageId: 'g',
+        groupId: 'gA',
+        participantAId: 'pA',
+        participantBId: 'pB',
+        status: 'completed',
+        legsA: 0,
+        legsB: 1,
+        winnerId: 'pB',
+      }),
+      match({ id: 'g2', stageId: 'g', groupId: 'gB', participantAId: 'pC', participantBId: 'pD' }),
+    ],
+  )
+  detail.value!.participants.push(
+    { id: 'pC', tournamentId: 't1', name: 'Cara', seed: 3, avatar: null },
+    { id: 'pD', tournamentId: 't1', name: 'Dee', seed: 4, avatar: null },
+  )
+  detail.value!.groups = [
+    { id: 'gA', stageId: 'g', name: 'Group A', memberIds: ['pA', 'pB'] },
+    { id: 'gB', stageId: 'g', name: 'Group B', memberIds: ['pC', 'pD'] },
+  ]
+}
+
 /** A decided one-match knockout stage. */
 const decidedFinal = () =>
   match({
@@ -104,16 +138,17 @@ describe('OverviewView', () => {
     wide.value = false
   })
 
-  it('renders knockout stages as a bracket tree and group stages as a list', () => {
+  it('renders knockout stages as a bracket tree and group stages as their groups', () => {
     setDetail(
       'active',
       [stage('group'), stage()],
-      [match({ id: 'k1' }), match({ id: 'g1', stageId: 'g' })],
+      [match({ id: 'k1' }), match({ id: 'g1', stageId: 'g', groupId: 'gA' })],
     )
+    detail.value!.groups = [{ id: 'gA', stageId: 'g', name: 'Group A', memberIds: ['pA', 'pB'] }]
     const view = mount(OverviewView, { props: { id: 't1' } })
 
     expect(view.findAll('.round-label').length).toBeGreaterThan(0)
-    expect(view.findAll('.match-list')).toHaveLength(1)
+    expect(view.findAll('.group .match-list')).toHaveLength(1)
   })
 
   it('announces the champion in the header once the tournament is completed', () => {
@@ -168,6 +203,24 @@ describe('OverviewView', () => {
     expect(view.text()).toContain('Wird nach der Gruppenphase aus der Tabelle ausgelost.')
   })
 
+  it('tables each group on its own once the groups are drawn', () => {
+    setTwoGroups()
+    const view = mount(OverviewView, { props: { id: 't1' } })
+
+    const groups = view.findAll('.group')
+    expect(groups.map((g) => g.find('h4').text())).toEqual(['Gruppe A', 'Gruppe B'])
+    // Ben won, so he tops group A — and as its one qualifier, is marked as going through.
+    const rowsA = groups[0]!.findAll('tbody tr')
+    expect(rowsA.map((r) => r.find('td').text())).toEqual([
+      expect.stringContaining('Ben'),
+      expect.stringContaining('Anna'),
+    ])
+    expect(rowsA.map((r) => r.classes('qualifies'))).toEqual([true, false])
+    expect(groups[1]!.find('.match-list').text()).toContain('Cara')
+    // A table across groups would rank players who never meet.
+    expect(view.find('.overview-lower > .standings-panel').exists()).toBe(false)
+  })
+
   it('links every player to their profile so they can set a picture', () => {
     setDetail('active', [stage()], [])
     const view = mount(OverviewView, {
@@ -219,10 +272,10 @@ describe('OverviewView', () => {
       expect(view.find('.players-panel').exists()).toBe(false)
     })
 
-    it('shows the table beside the group results, or as its own tab without groups', () => {
+    it('leaves the tables to the group phase, or gives them a tab without one', () => {
       setDetail('active', [stage('group')], [match({ id: 'g1', stageId: 'g' })])
       const grouped = mountWide()
-      expect(grouped.find('.group-tab .standings-panel').exists()).toBe(true)
+      expect(grouped.find('.standings-panel').exists()).toBe(false)
       expect(grouped.findAll('[role="tab"]').map((t) => t.text())).toEqual([
         'Gruppenphase',
         'Spieler',
@@ -235,6 +288,31 @@ describe('OverviewView', () => {
         'Tabelle',
         'Spieler',
       ])
+    })
+
+    it('shows the groups in the group phase tab, and splits the players by group', async () => {
+      setTwoGroups()
+      const view = mountWide()
+
+      expect(view.find('[aria-selected="true"]').text()).toBe('Gruppenphase')
+      expect(view.findAll('.group h4').map((h) => h.text())).toEqual(['Gruppe A', 'Gruppe B'])
+      expect(view.find('.group-tab').exists()).toBe(false)
+
+      await view.findAll('[role="tab"]').at(-1)!.trigger('click')
+      const groups = view.findAll('.tab-players .player-group')
+      expect(groups.map((g) => g.find('h3').text())).toEqual(['Gruppe A', 'Gruppe B'])
+      expect(groups[1]!.text()).toContain('Dee')
+      expect(groups[1]!.text()).not.toContain('Anna')
+    })
+
+    it('lists the players as one once the knockout phase is drawn', async () => {
+      setTwoGroups()
+      detail.value!.matches.push(match({ id: 'k1' }))
+      const view = mountWide()
+
+      await view.findAll('[role="tab"]').at(-1)!.trigger('click')
+      expect(view.find('.tab-players .player-group').exists()).toBe(false)
+      expect(view.findAll('.tab-players .player-grid')).toHaveLength(1)
     })
 
     it('shows the players when their tab is picked', async () => {

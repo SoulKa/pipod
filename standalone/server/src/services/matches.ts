@@ -2,7 +2,7 @@
 // through a knockout bracket. DB-facing; the pure math lives in ../engine.
 import { nanoid } from 'nanoid'
 import { eq } from 'drizzle-orm'
-import { hasPlayStarted, type Match } from '@pipod/shared'
+import { exits, hasPlayStarted, type BracketSlot, type Match } from '@pipod/shared'
 import { db } from '../db/client'
 import { legs, matches } from '../db/schema'
 import { log } from '../logger'
@@ -142,35 +142,46 @@ export function dispatchMatch(matchId: string, floorId: string): Match {
   return repo.getMatch(matchId)!
 }
 
-/**
- * Push a completed match's winner into its downstream bracket slot. Returns the
- * updated downstream match (empty when there's nowhere to advance).
- */
-export function advanceWinner(match: Match): Match[] {
-  if (!match.winnerId || !match.nextMatchId || !match.nextSlot) return []
-  const next = repo.getMatch(match.nextMatchId)
-  if (!next) return []
+/** Seat a player in a downstream match's slot; it turns ready once both slots are filled. */
+function fillSlot(nextId: string, slot: BracketSlot, participantId: string): Match | null {
+  const next = repo.getMatch(nextId)
+  if (!next) return null
 
-  const patch =
-    match.nextSlot === 'a' ? { participantAId: match.winnerId } : { participantBId: match.winnerId }
+  const patch = slot === 'a' ? { participantAId: participantId } : { participantBId: participantId }
   const bothSet =
-    (match.nextSlot === 'a' ? match.winnerId : next.participantAId) &&
-    (match.nextSlot === 'b' ? match.winnerId : next.participantBId)
+    (slot === 'a' ? participantId : next.participantAId) &&
+    (slot === 'b' ? participantId : next.participantBId)
 
   db.update(matches)
     .set({ ...patch, status: bothSet ? 'ready' : next.status })
     .where(eq(matches.id, next.id))
     .run()
-  log.debug(
-    {
-      winner: participantName(match.tournamentId, match.winnerId),
-      into: next.id,
-      round: next.round,
-      ready: !!bothSet,
-    },
-    'winner advanced in the bracket',
-  )
-  return [repo.getMatch(next.id)!]
+  return repo.getMatch(next.id)!
+}
+
+/**
+ * Send a completed match's players on through every exit it has. Returns the downstream
+ * matches that changed (empty when there's nowhere to go).
+ */
+export function advanceFrom(match: Match): Match[] {
+  const changed: Match[] = []
+  for (const exit of exits(match)) {
+    // A bye has no loser; it never feeds the third-place match (see THIRD_PLACE_MIN_SEEDS).
+    if (!exit.playerId) continue
+    const next = fillSlot(exit.to, exit.slot, exit.playerId)
+    if (!next) continue
+    changed.push(next)
+    log.debug(
+      {
+        [exit.role]: participantName(match.tournamentId, exit.playerId),
+        into: next.id,
+        round: next.round,
+        ready: next.status === 'ready',
+      },
+      'player advanced in the bracket',
+    )
+  }
+  return changed
 }
 
 /**
@@ -191,7 +202,10 @@ export function resolveByes(stageId: string): Match[] {
       if (hasA === hasB) continue // both or neither present — not a bye
       // An empty slot a feeder match will still fill is waiting for that match, not a bye.
       const emptySlot = hasA ? 'b' : 'a'
-      if (stageMatches.some((f) => f.nextMatchId === m.id && f.nextSlot === emptySlot)) continue
+      const waiting = stageMatches.some((f) =>
+        exits(f).some((exit) => exit.to === m.id && exit.slot === emptySlot),
+      )
+      if (waiting) continue
       const winnerId = (m.participantAId ?? m.participantBId)!
       db.update(matches).set({ status: 'completed', winnerId }).where(eq(matches.id, m.id)).run()
       const completed = repo.getMatch(m.id)!
@@ -199,7 +213,7 @@ export function resolveByes(stageId: string): Match[] {
         { match: m.id, round: m.round, winner: participantName(m.tournamentId, winnerId) },
         'bye resolved',
       )
-      changed.push(completed, ...advanceWinner(completed))
+      changed.push(completed, ...advanceFrom(completed))
       progressed = true
     }
   }
@@ -288,7 +302,7 @@ export function reportLeg(
       },
       'match completed',
     )
-    changed.push(...advanceWinner(updated))
+    changed.push(...advanceFrom(updated))
     // The deciding leg of the last match is what finishes a tournament; callers
     // already broadcast a snapshot afterwards, which carries the new status.
     syncTournamentStatus(updated.tournamentId)

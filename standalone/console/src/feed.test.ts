@@ -56,6 +56,8 @@ function match(id: string, over: Partial<Match> = {}): Match {
     winnerId: null,
     nextMatchId: null,
     nextSlot: null,
+    loserNextMatchId: null,
+    loserNextSlot: null,
     ...over,
   }
 }
@@ -164,27 +166,14 @@ describe('live patching', () => {
     expect(feed.live.value.get('m1')?.currentParticipantId).toBe('p1')
   })
 
-  it('updates standings and refetches detail on tournament:state', async () => {
+  it('refetches detail on tournament:state', async () => {
     getTournament.mockResolvedValue(detail([]))
     const feed = useTournamentFeed()
     await feed.open('t1')
     expect(getTournament).toHaveBeenCalledTimes(1)
 
-    const standings = [
-      {
-        participantId: 'p1',
-        played: 1,
-        wins: 1,
-        losses: 0,
-        legsFor: 2,
-        legsAgainst: 0,
-        legDiff: 2,
-        points: 2,
-      },
-    ]
-    socket.fire('tournament:state', { standings })
+    socket.fire('tournament:state', {})
 
-    expect(feed.standings.value).toEqual(standings)
     // A fresh snapshot triggers a re-read of the full detail.
     expect(getTournament).toHaveBeenCalledTimes(2)
   })

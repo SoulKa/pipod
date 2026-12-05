@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import type { LiveMatchState, Match } from '@pipod/shared'
-import { activeRoundIndex, buildBracketRounds, championOf } from '../bracket'
+import { knockoutFinale, type LiveMatchState, type Match } from '@pipod/shared'
+import { activeRoundIndex, buildBracketRounds, championOf, THIRD_PLACE_LABEL } from '../bracket'
+import MatchCell from './MatchCell.vue'
 import PlayerTag from './PlayerTag.vue'
 
 const props = defineProps<{
@@ -13,7 +14,8 @@ const props = defineProps<{
 const CELL_REM = 13
 
 const rounds = computed(() => buildBracketRounds(props.matches))
-const champion = computed(() => championOf(rounds.value))
+const champion = computed(() => championOf(props.matches))
+const thirdPlace = computed(() => knockoutFinale(props.matches).thirdPlace)
 const activeIndex = computed(() => activeRoundIndex(rounds.value))
 
 /**
@@ -34,18 +36,6 @@ const rows = computed(() =>
     receivers: i < rounds.value.length - 1 ? rounds.value[i + 1]!.matches.length : 0,
   })),
 )
-
-const isWinner = (match: Match, participantId: string | null) =>
-  !!match.winnerId && match.winnerId === participantId
-
-/**
- * Legs won, preferring the in-memory live mirror while the match is in play. The mirror's
- * last word on a match predates its deciding leg, so once it is over the result counts.
- */
-function legsOf(match: Match): { a: number; b: number } {
-  const state = match.status === 'live' ? props.live.get(match.id) : undefined
-  return { a: state?.legsA ?? match.legsA, b: state?.legsB ?? match.legsB }
-}
 
 const roundEls = ref<HTMLElement[]>([])
 function captureRoundEl(el: unknown, index: number): void {
@@ -79,16 +69,7 @@ watch(activeIndex, scrollToActive)
             <p class="round-label">{{ row.label }}</p>
             <div class="round-row">
               <div v-for="m in row.matches" :key="m.id" class="cell">
-                <article class="match" :class="{ 'match--live': m.status === 'live' }">
-                  <div class="side" :class="{ win: isWinner(m, m.participantAId) }">
-                    <PlayerTag class="pname" :id="m.participantAId" :size="20" />
-                    <span class="legs">{{ legsOf(m).a }}</span>
-                  </div>
-                  <div class="side" :class="{ win: isWinner(m, m.participantBId) }">
-                    <PlayerTag class="pname" :id="m.participantBId" :size="20" />
-                    <span class="legs">{{ legsOf(m).b }}</span>
-                  </div>
-                </article>
+                <MatchCell :match="m" :live="live" />
               </div>
             </div>
           </section>
@@ -108,6 +89,12 @@ watch(activeIndex, scrollToActive)
         </template>
       </div>
     </div>
+
+    <!-- No winner feeds it, so it sits apart from the tree rather than in a column. -->
+    <section v-if="thirdPlace" class="third-place">
+      <p class="round-label">{{ THIRD_PLACE_LABEL }}</p>
+      <MatchCell :match="thirdPlace" :live="live" />
+    </section>
 
     <p v-if="champion" class="champion">
       <span class="champion-label">🏆 Sieger</span>
@@ -156,51 +143,6 @@ watch(activeIndex, scrollToActive)
   padding: 0 var(--pd-space-2);
 }
 
-.match {
-  display: grid;
-  gap: 1px;
-  width: 100%;
-  padding: var(--pd-space-2);
-  border: 1px solid var(--pd-border);
-  border-radius: var(--pd-radius-sm);
-  background: var(--pd-surface);
-}
-
-.match--live {
-  border-color: var(--pd-border-accent);
-  background: var(--pd-surface-gradient);
-}
-
-.side {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--pd-space-2);
-  min-width: 0;
-  color: var(--pd-text-soft);
-}
-
-.side.win {
-  color: var(--pd-success);
-  font-weight: 700;
-}
-
-.pname {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.legs {
-  flex: 0 0 auto;
-  color: var(--pd-text-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.side.win .legs {
-  color: inherit;
-}
-
 /* A stub is a vertical tick centred in its column; a join is the horizontal bar whose
    25% side insets land it exactly on the centres of the two columns it spans. */
 .stub {
@@ -225,6 +167,11 @@ watch(activeIndex, scrollToActive)
   flex: 1;
   border-top: 1px solid var(--pd-border-strong);
   margin: 0 25%;
+}
+
+.third-place {
+  justify-self: center;
+  width: min(100%, calc(13rem - 2 * var(--pd-space-2)));
 }
 
 .champion {

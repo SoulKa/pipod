@@ -13,7 +13,6 @@ import type {
   TournamentSnapshot,
 } from '@pipod/shared'
 import { repo } from '../repo'
-import { computeStandings } from '../engine'
 
 export type IoServer = Server<
   ClientToServerEvents,
@@ -49,9 +48,7 @@ export function buildSnapshot(tournamentId: string): TournamentSnapshot | null {
   const tournament = repo.getTournament(tournamentId)
   if (!tournament) return null
   const matches = repo.listMatches(tournamentId)
-  const participantIds = repo.listParticipants(tournamentId).map((p) => p.id)
-  const standings = computeStandings(participantIds, matches)
-  return { tournament, floors: repo.listFloors(tournamentId), matches, standings }
+  return { tournament, floors: repo.listFloors(tournamentId), matches }
 }
 
 /**

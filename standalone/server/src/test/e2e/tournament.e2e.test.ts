@@ -11,7 +11,7 @@ import type {
   Tournament,
   TournamentDetail,
 } from '@pipod/shared'
-import { AVATAR_PHOTO_MAX_BYTES } from '@pipod/shared'
+import { AVATAR_PHOTO_MAX_BYTES, computeStandings, knockoutFinale } from '@pipod/shared'
 import { repo } from '../../repo'
 import type { RunningServer } from '../../server'
 import { resetDb } from '../db'
@@ -153,7 +153,7 @@ describe('full tournament over websockets', () => {
       const spectator = await openSpectator(tournament.id)
 
       // All four qualify, so the bracket has two rounds — enough for a semifinal
-      // winner to be advanced into the final's slot.
+      // winner to be advanced into the final's slot, and its loser into third place.
       const groupMatches = await start(tournament.id, {
         group: { ...rules, bestOf: 1, groupCount: 1 },
         knockout: {
@@ -174,12 +174,15 @@ describe('full tournament over websockets', () => {
 
       // The last group result draws the bracket from the final table on its own; the
       // tournament never reads completed in between.
-      const afterGroups = await spectator.waitForState((snapshot) => snapshot.matches.length === 9)
+      const afterGroups = await spectator.waitForState((snapshot) => snapshot.matches.length === 10)
       expect(afterGroups.tournament.status).toBe('active')
-      expect(afterGroups.standings.map((standing) => standing.participantId)).toEqual(
+      // Clients table the groups themselves, from the matches a snapshot carries.
+      const table = computeStandings(
         roster.map((p) => p.id),
+        afterGroups.matches.filter((match) => match.groupId !== null),
       )
-      expect(afterGroups.standings[0]).toMatchObject({ wins: 3, losses: 0, points: 6 })
+      expect(table.map((standing) => standing.participantId)).toEqual(roster.map((p) => p.id))
+      expect(table[0]).toMatchObject({ wins: 3, losses: 0, points: 6 })
       expect(spectator.states().some((snap) => snap.tournament.status === 'completed')).toBe(false)
 
       // The overview saw legs in flight, not just results.
@@ -187,9 +190,11 @@ describe('full tournament over websockets', () => {
       expect(spectator.liveStates().some((state) => groupIds.has(state.matchId))).toBe(true)
 
       const bracket = afterGroups.matches.filter((match) => !groupIds.has(match.id))
-      expect(bracket).toHaveLength(3)
-      const finalId = bracket.find((match) => match.nextMatchId === null)!.id
-      const semis = bracket.filter((match) => match.id !== finalId)
+      expect(bracket).toHaveLength(4)
+      const finale = knockoutFinale(bracket)
+      const finalId = finale.final!.id
+      const thirdPlaceId = finale.thirdPlace!.id
+      const semis = bracket.filter((match) => match.id !== finalId && match.id !== thirdPlaceId)
       expect(semis.every((match) => match.status !== 'pending')).toBe(true)
       // Seeded 1v4 and 2v3 from the table.
       expect(semis.map((m) => [m.participantAId, m.participantBId])).toEqual([
@@ -203,13 +208,19 @@ describe('full tournament over websockets', () => {
         betterSeedWins,
       )
 
-      // Both semifinal winners were pushed into the final, which is now playable.
+      // Both semifinal winners were pushed into the final, which is now playable, and
+      // both losers into the third-place match.
       const afterSemis = await rest.get<TournamentDetail>(`/api/tournaments/${tournament.id}`)
       const pendingFinal = afterSemis.matches.find((match) => match.id === finalId)!
       expect([pendingFinal.participantAId, pendingFinal.participantBId]).toEqual([ann.id, bob.id])
+      const pendingThird = afterSemis.matches.find((match) => match.id === thirdPlaceId)!
+      expect([pendingThird.participantAId, pendingThird.participantBId]).toEqual([
+        roster[3]!.id,
+        roster[2]!.id,
+      ])
       expect(afterSemis.tournament.status).toBe('active')
 
-      await playMatches([boardOne, boardTwo], [finalId], betterSeedWins)
+      await playMatches([boardOne, boardTwo], [thirdPlaceId, finalId], betterSeedWins)
 
       const detail = await rest.get<TournamentDetail>(`/api/tournaments/${tournament.id}`)
       const playedFinal = detail.matches.find((match) => match.id === finalId)!
@@ -219,10 +230,13 @@ describe('full tournament over websockets', () => {
         legsA: 2,
         legsB: 0,
       })
+      expect(detail.matches.find((match) => match.id === thirdPlaceId)!.winnerId).toBe(
+        roster[2]!.id,
+      )
       expect(detail.tournament.status).toBe('completed')
 
       const finalState = await spectator.waitForState(
-        (snapshot) => snapshot.tournament.status === 'completed' && snapshot.matches.length === 9,
+        (snapshot) => snapshot.tournament.status === 'completed' && snapshot.matches.length === 10,
       )
       expect(finalState.matches.every((match) => match.status === 'completed')).toBe(true)
 

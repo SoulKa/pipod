@@ -2,15 +2,7 @@
 // this module stays free of any socket.io dependency — the server and clients
 // supply them as generics to Server<...> / io<...>() for end-to-end typing.
 import type { BoardGameSnapshot } from './boardState'
-import type {
-  Floor,
-  LiveMatchState,
-  Match,
-  Multiplier,
-  Participant,
-  Standing,
-  Tournament,
-} from './domain'
+import type { Floor, LiveMatchState, Match, Multiplier, Participant, Tournament } from './domain'
 
 /** A live dart pushed from a board while a match is in progress. */
 export interface ThrowPayload {
@@ -101,7 +93,6 @@ export interface TournamentSnapshot {
   tournament: Tournament
   floors: Floor[]
   matches: Match[]
-  standings: Standing[]
 }
 
 export interface ServerToClientEvents {

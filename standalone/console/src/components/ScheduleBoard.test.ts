@@ -38,6 +38,8 @@ function match(over: Partial<Match> = {}): Match {
     winnerId: null,
     nextMatchId: null,
     nextSlot: null,
+    loserNextMatchId: null,
+    loserNextSlot: null,
     ...over,
   }
 }

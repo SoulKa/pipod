@@ -288,6 +288,7 @@ async function reportLegAndContinue() {
       :server-url="tour.serverUrl.value"
       :match="screen.match"
       @confirm="confirmIntro"
+      @start="chooseStarter"
     />
 
     <StarterScreen

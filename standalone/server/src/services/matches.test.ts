@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import type { Match } from '@pipod/shared'
+import { knockoutFinale, type Match } from '@pipod/shared'
 import { resetDb } from '../test/db'
 import { knockoutOnly } from '../test/phases'
 import { repo } from '../repo'
@@ -37,7 +37,7 @@ function seedKnockout(count: number, bestOf: number) {
 }
 
 const round0 = (matches: Match[]) => matches.filter((m) => m.round === 0)
-const finalOf = (matches: Match[]) => matches.find((m) => m.nextMatchId === null)!
+const finalOf = (matches: Match[]) => knockoutFinale(matches).final!
 
 describe('reportLeg', () => {
   beforeEach(resetDb)

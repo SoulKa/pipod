@@ -23,3 +23,4 @@ export {
 } from './boardState'
 export * from './rest'
 export * from './socket'
+export * from './standings'

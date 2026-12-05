@@ -119,6 +119,8 @@ export const matches = sqliteTable(
     winnerId: text('winner_id'),
     nextMatchId: text('next_match_id'),
     nextSlot: text('next_slot').$type<BracketSlot>(),
+    loserNextMatchId: text('loser_next_match_id'),
+    loserNextSlot: text('loser_next_slot').$type<BracketSlot>(),
   },
   (table) => [
     index('idx_matches_tournament').on(table.tournamentId),

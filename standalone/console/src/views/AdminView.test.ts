@@ -25,7 +25,6 @@ const openSpy = vi.fn()
 vi.mock('../feed', () => ({
   useTournamentFeed: () => ({
     detail,
-    standings: ref([]),
     live: ref(new Map<string, LiveMatchState>()),
     connected: ref(true),
     open: openSpy,

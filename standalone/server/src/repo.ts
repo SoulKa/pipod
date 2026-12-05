@@ -142,7 +142,13 @@ export const repo = {
   },
 
   listGroups(stageId: string) {
-    return db.select().from(groups).where(eq(groups.stageId, stageId)).all()
+    // Named A, B, … in draw order, so by name is the order players know them by.
+    return db
+      .select()
+      .from(groups)
+      .where(eq(groups.stageId, stageId))
+      .orderBy(asc(groups.name))
+      .all()
   },
 
   listGroupMembers(groupId: string): string[] {

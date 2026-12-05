@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { Match, MatchSeats } from '@pipod/shared'
+import type { Match, MatchSeats, Seat } from '@pipod/shared'
 import { PlayerAvatar } from '@pipod/ui'
 
 const props = defineProps<{
@@ -10,7 +10,9 @@ const props = defineProps<{
   serverUrl: string
 }>()
 
-const emit = defineEmits<{ confirm: [] }>()
+// "Game on!" goes on to ask who starts; a tap on a player answers that right away, since
+// the bull-off has usually been thrown by the time anyone reaches the board.
+const emit = defineEmits<{ confirm: []; start: [seat: Seat] }>()
 
 const details = computed(() => {
   const { bestOf, startScore, outMode } = props.match
@@ -25,10 +27,15 @@ const details = computed(() => {
     <header>
       <p class="kicker">Nächstes Match</p>
       <p class="details">{{ details }}</p>
+      <p class="hint">Antippen, wer beginnt</p>
     </header>
 
     <div class="matchup">
-      <div class="plate plate-a">
+      <button
+        class="plate plate-a"
+        :aria-label="`${players[0].name} beginnt`"
+        @click="emit('start', 0)"
+      >
         <PlayerAvatar
           class="seat-avatar"
           :participant="players[0]"
@@ -36,12 +43,16 @@ const details = computed(() => {
           :size="144"
         />
         <span class="name">{{ players[0].name }}</span>
-      </div>
+      </button>
       <div class="vs">
         <span class="ring" />
         <span class="vs-text">VS</span>
       </div>
-      <div class="plate plate-b">
+      <button
+        class="plate plate-b"
+        :aria-label="`${players[1].name} beginnt`"
+        @click="emit('start', 1)"
+      >
         <PlayerAvatar
           class="seat-avatar"
           :participant="players[1]"
@@ -49,7 +60,7 @@ const details = computed(() => {
           :size="144"
         />
         <span class="name">{{ players[1].name }}</span>
-      </div>
+      </button>
     </div>
 
     <button class="game-on" @click="emit('confirm')">Game on!</button>
@@ -85,6 +96,13 @@ header {
   color: #94a3b8;
 }
 
+.hint {
+  margin-top: 6px;
+  font-size: 18px;
+  font-weight: 600;
+  color: #64748b;
+}
+
 .matchup {
   flex: 1;
   min-height: 0;
@@ -104,9 +122,15 @@ header {
   border: 3px solid var(--accent);
   background: color-mix(in srgb, var(--accent) 14%, #0b1220);
   color: #f8fafc;
+  font: inherit;
   font-size: 52px;
   font-weight: 900;
   box-shadow: 0 0 40px -12px var(--accent);
+  cursor: pointer;
+}
+
+.plate:active {
+  background: color-mix(in srgb, var(--accent) 26%, #0b1220);
 }
 
 .seat-avatar {

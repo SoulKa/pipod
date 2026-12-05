@@ -4,12 +4,13 @@
 // floors and reorder within a floor. A live match drags too until its first dart (it sits
 // on its board's intro or starter screen); after that it is pinned and locked. An auto-assign
 // button and an auto-fill toggle drive the server-side scheduler.
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { SortableEvent } from 'sortablejs'
 import { VueDraggable } from 'vue-draggable-plus'
 import type { Floor, LiveMatchState, Match, TournamentDetail } from '@pipod/shared'
 import { api } from '../api'
-import { phaseLabel } from '../phases'
+import { knockoutRoundLabels } from '../bracket'
+import { groupLabel, phaseLabel } from '../phases'
 
 const props = defineProps<{ detail: TournamentDetail; live: Map<string, LiveMatchState> }>()
 const emit = defineEmits<{ refresh: []; error: [message: string] }>()
@@ -60,6 +61,22 @@ const nameOf = (id: string | null): string => {
 const stageName = (stageId: string): string => {
   const type = props.detail.stages.find((s) => s.id === stageId)?.type
   return type ? phaseLabel(type) : ''
+}
+/** Knockout round names ("Halbfinale"), worked out once per update rather than per card. */
+const knockoutLabels = computed(() => {
+  const knockout = props.detail.stages.find((s) => s.type === 'knockout')
+  return knockoutRoundLabels(
+    knockout ? props.detail.matches.filter((m) => m.stageId === knockout.id) : [],
+  )
+})
+const groupNames = computed(
+  () => new Map(props.detail.groups.map((g) => [g.id, groupLabel(g.name)] as const)),
+)
+/** A group match names its group; a knockout match its round. */
+const roundLabel = (match: Match): string => {
+  const group = match.groupId ? groupNames.value.get(match.groupId) : undefined
+  const round = `Runde ${match.round + 1}`
+  return group ? `${group} · ${round}` : (knockoutLabels.value.get(match.id) ?? round)
 }
 const liveOnFloor = (floorId: string): Match | undefined =>
   props.detail.matches.find((m) => m.floorId === floorId && m.status === 'live')
@@ -186,7 +203,7 @@ async function toggleAutoFill(event: Event): Promise<void> {
           <article v-for="match in backlog" :key="match.id" :data-id="match.id" class="match-card">
             <div class="match-meta">
               <span>{{ stageName(match.stageId) }}</span>
-              <span>Runde {{ match.round + 1 }}</span>
+              <span>{{ roundLabel(match) }}</span>
             </div>
             <div class="matchup">
               <strong>{{ nameOf(match.participantAId) }}</strong>
@@ -245,7 +262,7 @@ async function toggleAutoFill(event: Event): Promise<void> {
           >
             <div class="match-meta">
               <span>{{ stageName(match.stageId) }}</span>
-              <span>Runde {{ match.round + 1 }}</span>
+              <span>{{ roundLabel(match) }}</span>
             </div>
             <div class="matchup">
               <strong>{{ nameOf(match.participantAId) }}</strong>

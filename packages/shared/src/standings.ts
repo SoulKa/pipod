@@ -1,5 +1,6 @@
-// Pure standings computation for round-robin groups.
-import type { Match, Standing } from '@pipod/shared'
+// Pure standings computation for round-robin groups. Shared so the viewer can table each
+// group itself from the matches it already follows, rather than wait on a snapshot.
+import type { Match, Standing } from './domain'
 
 /** Points awarded per win in group tables. */
 export const POINTS_PER_WIN = 2
