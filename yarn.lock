@@ -7167,6 +7167,9 @@ __metadata:
     prettier: "npm:3.9.6"
     vitest: "npm:4.1.10"
     vue: "npm:3.5.41"
+  dependenciesMeta:
+    better-sqlite3:
+      built: false
   languageName: unknown
   linkType: soft
 
