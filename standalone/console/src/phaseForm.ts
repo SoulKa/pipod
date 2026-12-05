@@ -51,14 +51,15 @@ export function usePhaseForm(detail: Ref<TournamentDetail | null>) {
     const knockout = stages.find((stage) => stage.type === 'knockout')
     form.group.enabled = !stages.length || !!group
     form.knockout.enabled = !stages.length || !!knockout
+    // Round overrides are easy to miss on a new tournament, so they never carry over.
+    form.knockout.semifinalBestOf = knockout?.semifinalBestOf ?? null
+    form.knockout.finalBestOf = knockout?.finalBestOf ?? null
     if (group) {
       form.group.rules = rulesOf(group)
       form.group.groupCount = group.groupCount
     }
     if (knockout) {
       form.knockout.rules = rulesOf(knockout)
-      form.knockout.semifinalBestOf = knockout.semifinalBestOf
-      form.knockout.finalBestOf = knockout.finalBestOf
       // Null means "no group phase to cut", so there is no saved count to show.
       if (knockout.qualifiersPerGroup !== null) {
         form.knockout.qualifiersPerGroup = knockout.qualifiersPerGroup
