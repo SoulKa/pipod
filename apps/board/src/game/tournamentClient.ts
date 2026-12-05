@@ -23,6 +23,8 @@ type BoardSocket = Socket<ServerToClientEvents, ClientToServerEvents>
 const REPORT_TIMEOUT_MS = 5000
 /** How long a board waits for the server to accept its floor. */
 const REGISTER_TIMEOUT_MS = 5000
+/** How long a board waits for the server to answer a snapshot save. */
+const SAVE_TIMEOUT_MS = 5000
 
 export type LegReport = { ok: true } | { ok: false; message: string }
 
@@ -42,7 +44,16 @@ const floorId = ref('')
 const assignment = ref<MatchAssignment | null>(null)
 // The assigned match's players as they are now — renames and new pictures land here.
 const seats = ref<MatchSeats | null>(null)
+// The floor as the server last handed it over. The board restores every new value, so its
+// own saves never land here — only the server's changes do.
 const session = ref<BoardSession>({ snapshot: null, revision: 0 })
+// The revision the board's next save expects. The server stores a save as one past it and
+// handles a socket's events in order, so saves go out back to back without waiting for
+// each other's replies — darts tapped within a round trip used to share a revision.
+let nextRevision = 0
+// Whether the board's state stands on the server: false once its newest save came back
+// replaced by the server's state. A leg report waits on it.
+let lastSave: Promise<boolean> = Promise.resolve(true)
 const errorMsg = ref('')
 // Kept apart from `errorMsg`, which every (re)connect clears: on a resumed launch link
 // the socket can connect after the tournament was already refused.
@@ -201,22 +212,39 @@ function connect(host: string): void {
     const swap = (seat: SeatPlayer) => (seat.id === id ? { id, name, avatar } : seat)
     seats.value = [swap(seats.value[0]), swap(seats.value[1])]
   })
-  next.on('board:session', (value) => (session.value = value))
+  next.on('board:session', applyServerSession)
   next.on('error:message', (message) => (errorMsg.value = message))
 }
 
+/** Take the floor as the server holds it: the next leg, a new match, a conflict. */
+function applyServerSession(value: BoardSession): void {
+  session.value = value
+  nextRevision = value.revision
+  // The board now shows what the server stored; saves sent before don't decide a report.
+  lastSave = Promise.resolve(true)
+}
+
 function saveSnapshot(snapshot: BoardGameSnapshot): void {
-  socket.value?.emit(
-    'board:snapshot',
-    { snapshot, expectedRevision: session.value.revision },
-    (reply) => {
-      if (reply.ok) session.value = reply.session
-      else {
+  const active = socket.value
+  // Buffered offline, a save would reach the server ahead of the board's re-registration
+  // and be refused; the session the server sends on registering replaces it anyway.
+  if (!active?.connected) return
+  const expectedRevision = nextRevision++
+  lastSave = new Promise((resolve) => {
+    active
+      .timeout(SAVE_TIMEOUT_MS)
+      .emit('board:snapshot', { snapshot, expectedRevision }, (err, reply) => {
+        // Unanswered, disconnected or stored: nothing says the leg was replaced.
+        if (err || reply.ok) return resolve(true)
         errorMsg.value = reply.message
-        if (reply.session) session.value = reply.session
-      }
-    },
-  )
+        // Without the server's state (a storage error, say) the board's state stands: a
+        // server fault shouldn't hold up the leg, so its report still goes out.
+        const latest = reply.session
+        // Saves sent behind a refused one come back with the same state; take it once.
+        if (latest && latest.revision !== session.value.revision) applyServerSession(latest)
+        resolve(!latest)
+      })
+  })
 }
 
 /**
@@ -227,11 +255,18 @@ function saveSnapshot(snapshot: BoardGameSnapshot): void {
  * The outcome is returned rather than pushed into `errorMsg`, which is the wizard's
  * connection state and outlives any single report.
  */
-function reportLegResult(legIndex: number, winnerId: string): Promise<LegReport> {
+async function reportLegResult(legIndex: number, winnerId: string): Promise<LegReport> {
   const matchId = assignment.value?.match.id
+  if (!matchId) return { ok: false, message: 'Diesem Board ist kein Match zugewiesen.' }
+  // The checkout's save went out first. If it came back replaced, the board now shows the
+  // server's leg instead, and a win the server never stored must not count.
+  if (!(await lastSave)) {
+    return { ok: false, message: 'Der Spielstand wurde vom Server aktualisiert.' }
+  }
   const active = socket.value
-  if (!matchId || !active) {
-    return Promise.resolve({ ok: false, message: 'Keine Verbindung zum Turnier-Server.' })
+  // Buffered offline, the report would reach the server before the board registers again.
+  if (!active?.connected) {
+    return { ok: false, message: 'Keine Verbindung zum Turnier-Server.' }
   }
   return new Promise((resolve) => {
     active

@@ -52,7 +52,7 @@ function single(base: number): DartThrow {
 }
 
 /** A three-dart scoring turn, leaving enough for a double-out finish. */
-function scoringTurn(snapshot: BoardGameSnapshot, playerIndex: number): BoardGameSnapshot {
+export function scoringTurn(snapshot: BoardGameSnapshot, playerIndex: number): BoardGameSnapshot {
   const turn = [single(20), single(20), single(20)]
   const scored = turn.reduce((sum, dart) => sum + dart.points, 0)
   return {
@@ -66,7 +66,7 @@ function scoringTurn(snapshot: BoardGameSnapshot, playerIndex: number): BoardGam
 }
 
 /** The state a board holds the instant a player checks out. */
-function finishedLeg(snapshot: BoardGameSnapshot, winnerIndex: number): BoardGameSnapshot {
+export function finishedLeg(snapshot: BoardGameSnapshot, winnerIndex: number): BoardGameSnapshot {
   return {
     ...snapshot,
     players: snapshot.players.map((player, index) =>

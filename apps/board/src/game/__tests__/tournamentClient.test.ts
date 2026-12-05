@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises } from '@vue/test-utils'
+import type { BoardGameSnapshot, Match, MatchAssignment } from '@pipod/shared'
 
 type Handler = (...args: unknown[]) => void
 
@@ -34,6 +36,7 @@ class FakeSocket {
 
   fire(event: string, ...args: unknown[]) {
     if (event === 'connect') this.connected = true
+    if (event === 'disconnect') this.connected = false
     for (const handler of this.handlers.get(event) ?? []) handler(...args)
   }
 
@@ -220,6 +223,8 @@ describe('reportLegResult', () => {
   it('succeeds once the server confirms the leg', async () => {
     const client = await connectedClient()
     const pending = client.reportLegResult(0, 'p1')
+    // The report goes out once the board knows its last save stands.
+    await flushPromises()
     sockets[0]!.ack('match:legResult', null, { ok: true })
 
     await expect(pending).resolves.toEqual({ ok: true })
@@ -228,6 +233,8 @@ describe('reportLegResult', () => {
   it('passes the rejection back instead of silently dropping the leg', async () => {
     const client = await connectedClient()
     const pending = client.reportLegResult(0, 'p1')
+    // The report goes out once the board knows its last save stands.
+    await flushPromises()
     sockets[0]!.ack('match:legResult', null, { ok: false, message: 'not assigned' })
 
     await expect(pending).resolves.toEqual({ ok: false, message: 'not assigned' })
@@ -236,6 +243,8 @@ describe('reportLegResult', () => {
   it('fails when the server never acknowledges', async () => {
     const client = await connectedClient()
     const pending = client.reportLegResult(0, 'p1')
+    // The report goes out once the board knows its last save stands.
+    await flushPromises()
     sockets[0]!.ack('match:legResult', new Error('operation has timed out'))
 
     await expect(pending).resolves.toMatchObject({ ok: false })
@@ -245,10 +254,181 @@ describe('reportLegResult', () => {
     const client = await connectedClient()
     client.errorMsg.value = 'snapshot revision conflict'
     const pending = client.reportLegResult(0, 'p1')
+    // The report goes out once the board knows its last save stands.
+    await flushPromises()
     sockets[0]!.ack('match:legResult', null, { ok: true })
     await pending
 
     expect(client.errorMsg.value).toBe('snapshot revision conflict')
+  })
+})
+
+describe('saving snapshots', () => {
+  /** Stand-in snapshots: the client passes them through untouched, so a marker is enough. */
+  const snap = (dart: number) => ({ dart }) as unknown as BoardGameSnapshot
+
+  const bob = { id: 'p2', name: 'Bob', avatar: null }
+  const ann = { id: 'p1', name: 'Ann', avatar: null }
+  const ASSIGNMENT: MatchAssignment = { match: { id: 'm1' } as Match, participants: [ann, bob] }
+
+  async function savingClient() {
+    const client = await freshClient()
+    client.connect('192.168.0.5')
+    const socket = sockets[0]!
+    socket.fire('connect')
+    socket.fire('board:session', { snapshot: snap(0), revision: 5 })
+    client.assignment.value = ASSIGNMENT
+    return { client, socket }
+  }
+
+  function sent(socket: FakeSocket) {
+    return socket
+      .events('board:snapshot')
+      .map((e) => e.args[0] as { snapshot: { dart: number }; expectedRevision: number })
+      .map((p) => [p.snapshot.dart, p.expectedRevision])
+  }
+
+  /** Answer the `index`th save (socket.io style, error first). */
+  function answer(socket: FakeSocket, index: number, error: Error | null, response?: unknown) {
+    const ack = socket.events('board:snapshot')[index]!.args.at(-1) as (
+      err: Error | null,
+      res?: unknown,
+    ) => void
+    ack(error, response)
+  }
+
+  const saved = (revision: number, dart: number) => ({
+    ok: true,
+    session: { snapshot: snap(dart), revision },
+  })
+
+  const conflict = (revision: number, dart: number) => ({
+    ok: false,
+    message: 'snapshot revision conflict',
+    session: { snapshot: snap(dart), revision },
+  })
+
+  it('sends darts tapped within a round trip at once, each on the revision before it', async () => {
+    const { client, socket } = await savingClient()
+    client.saveSnapshot(snap(1))
+    client.saveSnapshot(snap(2))
+    client.saveSnapshot(snap(3))
+
+    expect(sent(socket)).toEqual([
+      [1, 5],
+      [2, 6],
+      [3, 7],
+    ])
+  })
+
+  it('never restores its own saves', async () => {
+    const { client, socket } = await savingClient()
+    const before = client.session.value
+    client.saveSnapshot(snap(1))
+    client.saveSnapshot(snap(2))
+
+    answer(socket, 0, null, saved(6, 1))
+    answer(socket, 1, null, saved(7, 2))
+
+    expect(client.session.value).toBe(before)
+  })
+
+  it("takes the server's state from a conflict once and saves on top of it", async () => {
+    const { client, socket } = await savingClient()
+    client.saveSnapshot(snap(1))
+    client.saveSnapshot(snap(2))
+
+    answer(socket, 0, null, conflict(9, 20))
+    const taken = client.session.value
+    expect(taken).toEqual({ snapshot: snap(20), revision: 9 })
+    // The save behind it is refused with the same state, which must not restore again.
+    answer(socket, 1, null, conflict(9, 20))
+    expect(client.session.value).toBe(taken)
+
+    client.saveSnapshot(snap(21))
+    expect(sent(socket).at(-1)).toEqual([21, 9])
+  })
+
+  it('saves on top of whatever the server pushes, whatever its revision', async () => {
+    const { client, socket } = await savingClient()
+    client.saveSnapshot(snap(1))
+
+    // A reset database starts its floors over.
+    socket.fire('board:session', { snapshot: snap(30), revision: 1 })
+    client.saveSnapshot(snap(31))
+
+    expect(client.session.value).toEqual({ snapshot: snap(30), revision: 1 })
+    expect(sent(socket).at(-1)).toEqual([31, 1])
+  })
+
+  it('reports a leg once its checkout is stored', async () => {
+    const { client, socket } = await savingClient()
+    client.saveSnapshot(snap(1))
+
+    const report = client.reportLegResult(0, 'p1')
+    await flushPromises()
+    expect(socket.events('match:legResult')).toHaveLength(0)
+    answer(socket, 0, null, saved(6, 1))
+
+    await vi.waitFor(() => expect(socket.events('match:legResult')).toHaveLength(1))
+    socket.ack('match:legResult', null, { ok: true })
+    await expect(report).resolves.toEqual({ ok: true })
+  })
+
+  it('does not report a leg whose checkout the server replaced', async () => {
+    const { client, socket } = await savingClient()
+    client.saveSnapshot(snap(1))
+
+    const report = client.reportLegResult(0, 'p1')
+    answer(socket, 0, null, conflict(9, 20))
+
+    await expect(report).resolves.toMatchObject({ ok: false })
+    expect(socket.events('match:legResult')).toHaveLength(0)
+  })
+
+  it('leaves a leg the server refused to store without its state to the report', async () => {
+    const { client, socket } = await savingClient()
+    client.saveSnapshot(snap(1))
+
+    const report = client.reportLegResult(0, 'p1')
+    answer(socket, 0, null, { ok: false, message: 'snapshot could not be stored' })
+
+    await vi.waitFor(() => expect(socket.events('match:legResult')).toHaveLength(1))
+    socket.ack('match:legResult', null, { ok: true })
+    await expect(report).resolves.toEqual({ ok: true })
+  })
+
+  it('reports once the server has handed the board a new state', async () => {
+    const { client, socket } = await savingClient()
+    client.saveSnapshot(snap(1))
+    socket.fire('board:session', { snapshot: snap(20), revision: 9 })
+
+    void client.reportLegResult(0, 'p1')
+
+    await vi.waitFor(() => expect(socket.events('match:legResult')).toHaveLength(1))
+  })
+
+  it('reports when the checkout goes unanswered', async () => {
+    const { client, socket } = await savingClient()
+    client.saveSnapshot(snap(1))
+
+    void client.reportLegResult(0, 'p1')
+    answer(socket, 0, new Error('operation has timed out'))
+
+    await vi.waitFor(() => expect(socket.events('match:legResult')).toHaveLength(1))
+  })
+
+  it('does not send a leg report once the connection dropped', async () => {
+    const { client, socket } = await savingClient()
+    client.saveSnapshot(snap(1))
+
+    const report = client.reportLegResult(0, 'p1')
+    // socket.io fails every pending acknowledgement when the connection drops.
+    socket.fire('disconnect')
+    answer(socket, 0, new Error('socket has been disconnected'))
+
+    await expect(report).resolves.toMatchObject({ ok: false })
+    expect(socket.events('match:legResult')).toHaveLength(0)
   })
 })
 

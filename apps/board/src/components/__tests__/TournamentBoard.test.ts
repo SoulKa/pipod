@@ -288,6 +288,7 @@ describe('TournamentBoard tap guards', () => {
   it('ignores the report tap bouncing onto the next match the server swapped in', async () => {
     const { wrapper, socket, report } = await mountAtLegEnd()
     const clicked = report.trigger('click')
+    await flushPromises()
     socket.fire('match:assigned', {
       match: { ...MATCH, id: 'match-2' },
       participants: PARTICIPANTS,
@@ -491,6 +492,7 @@ describe('TournamentBoard leg reporting', () => {
     const { wrapper, socket, client, report } = await mountAtLegEnd()
     const nextMatch: Match = { ...MATCH, id: 'match-2', bestOf: 3 }
     const clicked = report.trigger('click')
+    await flushPromises()
 
     // The finished match frees the floor, so the server dispatches the next one
     // before it acknowledges the leg.

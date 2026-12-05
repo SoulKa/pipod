@@ -2,6 +2,7 @@
 import type { Socket } from 'socket.io'
 import type {
   BoardGameSnapshot,
+  BoardSnapshotResponse,
   ClientToServerEvents,
   Floor,
   Match,
@@ -154,60 +155,24 @@ export function setupRealtime(io: IoServer): () => void {
     })
 
     socket.on('board:snapshot', (payload, reply) => {
-      const parsed = boardSnapshotPayloadSchema.safeParse(payload)
-      if (!parsed.success) {
-        rejectSnapshot(socket, reply, 'invalid board snapshot')
-        return
-      }
-      const floor = registeredFloor(socket)
-      if (!floor) {
-        rejectSnapshot(socket, reply, 'register a floor before saving a snapshot')
-        return
-      }
-
-      const current = getFloorSession(floor.id) ?? ensureFloorSession(floor)
-      const matchId = authorizeSnapshot(socket, floor.id, parsed.data.snapshot, current.matchId)
-      if (matchId === undefined) {
-        log.warn(
-          { floor: floor.name, board: socket.data.boardId, match: current.matchId },
-          'board snapshot rejected: not authorized for this match',
+      let response: BoardSnapshotResponse
+      try {
+        response = storeBoardSnapshot(socket, payload)
+      } catch (err) {
+        log.error(
+          { board: socket.data.boardId, floor: socket.data.floorId, reason: errorText(err) },
+          'board snapshot failed',
         )
-        reply({ ok: false, message: 'snapshot is not authorized' })
+        // The details stay in the log: the board shows this message to the players.
+        reply({ ok: false, message: 'snapshot could not be stored' })
         return
       }
-
-      const saved = saveFloorSnapshot(
-        floor,
-        parsed.data.snapshot,
-        matchId,
-        parsed.data.expectedRevision,
-      )
-      if (!saved) {
-        const latest = getFloorSession(floor.id)
-        // Two boards (or a reconnected one) racing on the same floor — the board reloads
-        // the returned session, but the operator should know it happened.
-        log.warn(
-          {
-            floor: floor.name,
-            board: socket.data.boardId,
-            expected: parsed.data.expectedRevision,
-            current: latest?.revision,
-          },
-          'board snapshot rejected: revision conflict',
-        )
-        reply({
-          ok: false,
-          message: 'snapshot revision conflict',
-          ...(latest ? { session: toBoardSession(latest) } : {}),
-        })
-        return
-      }
-
-      const session = toBoardSession(saved)
-      reply({ ok: true, session })
-      socket.emit('board:session', session)
-      const state = deriveLiveMatchState(parsed.data.snapshot)
-      if (state) broadcastLive(floor.tournamentId, state)
+      // The reply carries the stored session; the board needs no `board:session` for it.
+      reply(response)
+      const state = response.ok && response.session.snapshot
+      const live = state ? deriveLiveMatchState(state) : null
+      // A stored snapshot means a registered floor, so the tournament is known.
+      if (live) broadcastLive(socket.data.tournamentId!, live)
     })
 
     socket.on('match:legResult', ({ matchId, legIndex, winnerId }, reply) => {
@@ -264,6 +229,56 @@ export function setupRealtime(io: IoServer): () => void {
   })
 
   return stopLogForwarding
+}
+
+/** Store a board's snapshot of its floor; returns the board's answer. */
+function storeBoardSnapshot(socket: BoardSocket, payload: unknown): BoardSnapshotResponse {
+  const parsed = boardSnapshotPayloadSchema.safeParse(payload)
+  if (!parsed.success) {
+    return rejectSnapshot(socket, 'invalid board snapshot')
+  }
+  const floor = registeredFloor(socket)
+  if (!floor) {
+    return rejectSnapshot(socket, 'register a floor before saving a snapshot')
+  }
+
+  const current = getFloorSession(floor.id) ?? ensureFloorSession(floor)
+  const matchId = authorizeSnapshot(socket, floor.id, parsed.data.snapshot, current.matchId)
+  if (matchId === undefined) {
+    log.warn(
+      { floor: floor.name, board: socket.data.boardId, match: current.matchId },
+      'board snapshot rejected: not authorized for this match',
+    )
+    return { ok: false, message: 'snapshot is not authorized' }
+  }
+
+  const saved = saveFloorSnapshot(
+    floor,
+    parsed.data.snapshot,
+    matchId,
+    parsed.data.expectedRevision,
+  )
+  if (!saved) {
+    const latest = getFloorSession(floor.id)
+    // Two boards (or a reconnected one) racing on the same floor — the board reloads
+    // the returned session, but the operator should know it happened.
+    log.warn(
+      {
+        floor: floor.name,
+        board: socket.data.boardId,
+        expected: parsed.data.expectedRevision,
+        current: latest?.revision,
+      },
+      'board snapshot rejected: revision conflict',
+    )
+    return {
+      ok: false,
+      message: 'snapshot revision conflict',
+      ...(latest ? { session: toBoardSession(latest) } : {}),
+    }
+  }
+
+  return { ok: true, session: toBoardSession(saved) }
 }
 
 /**
@@ -464,17 +479,13 @@ function authorizeSnapshot(
   return match.id
 }
 
-function rejectSnapshot(
-  socket: BoardSocket,
-  reply: (response: { ok: false; message: string }) => void,
-  message: string,
-): void {
+function rejectSnapshot(socket: BoardSocket, message: string): BoardSnapshotResponse {
   log.warn(
     { board: socket.data.boardId, floor: socket.data.floorId, reason: message },
     'board snapshot rejected',
   )
   socket.emit('error:message', message)
-  reply({ ok: false, message })
+  return { ok: false, message }
 }
 
 function canControlMatch(socket: BoardSocket, match: Match | undefined): boolean {

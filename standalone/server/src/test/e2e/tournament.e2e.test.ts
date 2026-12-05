@@ -1,7 +1,7 @@
 // End-to-end: a real Fastify + socket.io server, driven through a whole tournament by
 // real websocket clients. The unit suites mock io on the server side and mock the
 // socket on the board side, so nothing else proves the two halves actually talk.
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type {
   ConfigurePhasesInput,
   Floor,
@@ -12,10 +12,11 @@ import type {
   TournamentDetail,
 } from '@pipod/shared'
 import { AVATAR_PHOTO_MAX_BYTES } from '@pipod/shared'
+import { repo } from '../../repo'
 import type { RunningServer } from '../../server'
 import { resetDb } from '../db'
 import { api, startTestServer, waitUntil, type ApiClient } from './testServer'
-import { BoardClient, SpectatorClient } from './clients'
+import { BoardClient, finishedLeg, scoringTurn, SpectatorClient } from './clients'
 
 const TEST_TIMEOUT_MS = 20_000
 
@@ -273,6 +274,53 @@ describe('match-end race conditions over websockets', () => {
       if (response.ok) throw new Error('expected the stale snapshot to be rejected')
       expect(response.message).toBe('snapshot revision conflict')
       expect(response.session?.revision).toBe(board.session.revision)
+    },
+    TEST_TIMEOUT_MS,
+  )
+
+  it(
+    'stores saves sent back to back and counts the leg reported right behind them',
+    async () => {
+      // The board stamps each save with the revision the one before it will produce and
+      // sends it without waiting: that holds only while the server stores a save as one
+      // past its expected revision and handles a socket's events in order.
+      const { board, assignment } = await liveMatch()
+      const snapshot = board.session.snapshot!
+      const winnerId = snapshot.tournament!.participantIds[0]!
+      const turn = scoringTurn(snapshot, 0)
+      const revision = board.session.revision
+
+      const [first, checkout, report] = await Promise.all([
+        board.uploadSnapshot(turn, revision),
+        board.uploadSnapshot(finishedLeg(turn, 0), revision + 1),
+        board.reportLeg(assignment.match.id, 0, winnerId),
+      ])
+
+      expect(first.ok).toBe(true)
+      // Stored before the report, which would otherwise leave it refused for a leg gone by.
+      expect(checkout.ok).toBe(true)
+      expect(report).toMatchObject({ ok: true, match: { legsA: 1, legsB: 0 } })
+    },
+    TEST_TIMEOUT_MS,
+  )
+
+  it(
+    'answers a snapshot that fails to store instead of leaving the board to time out',
+    async () => {
+      const { board } = await liveMatch()
+      const snapshot = board.session.snapshot!
+      const failing = vi.spyOn(repo, 'getMatch').mockImplementationOnce(() => {
+        throw new Error('disk I/O error')
+      })
+      try {
+        const response = await board.uploadSnapshot(snapshot, board.session.revision)
+        expect(response).toMatchObject({ ok: false, message: 'snapshot could not be stored' })
+      } finally {
+        failing.mockRestore()
+      }
+
+      const retry = await board.uploadSnapshot(snapshot, board.session.revision)
+      expect(retry.ok).toBe(true)
     },
     TEST_TIMEOUT_MS,
   )
