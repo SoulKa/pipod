@@ -87,7 +87,13 @@ function start(tournamentId: string, phases: ConfigurePhasesInput): Promise<Matc
 /** A one-match best-of-3 final, the smallest tournament there is. */
 const finalOnly: ConfigurePhasesInput = {
   group: null,
-  knockout: { ...rules, bestOf: 3, qualifiersPerGroup: 2 },
+  knockout: {
+    ...rules,
+    bestOf: 3,
+    qualifiersPerGroup: 2,
+    semifinalBestOf: null,
+    finalBestOf: null,
+  },
 }
 
 /**
@@ -149,7 +155,13 @@ describe('full tournament over websockets', () => {
       // winner to be advanced into the final's slot.
       const groupMatches = await start(tournament.id, {
         group: { ...rules, bestOf: 1, groupCount: 1 },
-        knockout: { ...rules, bestOf: 3, qualifiersPerGroup: 4 },
+        knockout: {
+          ...rules,
+          bestOf: 3,
+          qualifiersPerGroup: 4,
+          semifinalBestOf: null,
+          finalBestOf: null,
+        },
       })
       expect(groupMatches).toHaveLength(6)
 

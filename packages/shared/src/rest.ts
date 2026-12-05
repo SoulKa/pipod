@@ -51,9 +51,11 @@ export type AddParticipantInput = z.infer<typeof addParticipantSchema>
 export const updateParticipantSchema = addParticipantSchema.partial()
 export type UpdateParticipantInput = z.infer<typeof updateParticipantSchema>
 
+const bestOfSchema = z.number().int().min(1).max(21)
+
 /** Match rules every phase sets for its own matches. */
 const phaseRulesSchema = z.object({
-  bestOf: z.number().int().min(1).max(21).default(3),
+  bestOf: bestOfSchema.default(3),
   startScore: startScoreSchema.default(501),
   outMode: outModeSchema.default('double'),
 })
@@ -67,6 +69,13 @@ export type GroupPhaseInput = z.infer<typeof groupPhaseSchema>
 export const knockoutPhaseSchema = phaseRulesSchema.extend({
   /** How many advance from each group; ignored without a group phase. */
   qualifiersPerGroup: z.number().int().min(1).max(8).default(2),
+  /**
+   * Match length for the semi-finals / the final; null plays them over `bestOf` like
+   * every other round. Counted from the end, because a bracket drawn after the group
+   * phase has a size nobody knows at setup.
+   */
+  semifinalBestOf: bestOfSchema.nullable().default(null),
+  finalBestOf: bestOfSchema.nullable().default(null),
 })
 export type KnockoutPhaseInput = z.infer<typeof knockoutPhaseSchema>
 

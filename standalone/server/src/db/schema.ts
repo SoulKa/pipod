@@ -79,6 +79,8 @@ export const stages = sqliteTable(
     outMode: text('out_mode').$type<OutMode>().notNull(),
     groupCount: integer('group_count'),
     qualifiersPerGroup: integer('qualifiers_per_group'),
+    semifinalBestOf: integer('semifinal_best_of'),
+    finalBestOf: integer('final_best_of'),
   },
   // A tournament has at most one phase of each type.
   (table) => [uniqueIndex('uq_stages_tournament_type').on(table.tournamentId, table.type)],

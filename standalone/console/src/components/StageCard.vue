@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { LiveMatchState, Match, Stage } from '@pipod/shared'
-import { phaseLabel } from '../phases'
+import { bestOfSummary, phaseLabel } from '../phases'
 import BracketTree from './BracketTree.vue'
 import PlayerTag from './PlayerTag.vue'
 
@@ -23,7 +23,7 @@ defineProps<{
     <div class="stage-card-heading">
       <div>
         <h3>{{ phaseLabel(stage.type) }}</h3>
-        <p class="pd-muted">Bo{{ stage.bestOf }} · {{ stage.startScore }}</p>
+        <p class="pd-muted">{{ bestOfSummary(stage) }} · {{ stage.startScore }}</p>
       </div>
       <span class="match-count">{{ matches.length }} Matches</span>
     </div>

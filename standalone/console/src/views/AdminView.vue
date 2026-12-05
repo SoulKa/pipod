@@ -6,7 +6,7 @@ import { PlayerAvatar } from '@pipod/ui'
 import { api } from '../api'
 import { useTournamentFeed } from '../feed'
 import { usePhaseForm } from '../phaseForm'
-import { outModeLabel, phaseLabel } from '../phases'
+import { BEST_OF_OPTIONS, bestOfSummary, outModeLabel, phaseLabel } from '../phases'
 import PhaseCard from '../components/PhaseCard.vue'
 import ScheduleBoard from '../components/ScheduleBoard.vue'
 import ViewerQrButton from '../components/ViewerQrButton.vue'
@@ -509,6 +509,36 @@ onUnmounted(() => feed.close())
                     <option v-for="n in COUNT_OPTIONS" :key="n" :value="n">{{ n }}</option>
                   </select>
                 </label>
+                <label>
+                  <span>Halbfinale</span>
+                  <select
+                    v-model="phaseForm.knockout.semifinalBestOf"
+                    aria-label="Halbfinale: Best of"
+                    :disabled="phasesLocked"
+                  >
+                    <option :value="null">
+                      wie Phase (Bo{{ phaseForm.knockout.rules.bestOf }})
+                    </option>
+                    <option v-for="n in BEST_OF_OPTIONS" :key="n" :value="n">
+                      Best of {{ n }}
+                    </option>
+                  </select>
+                </label>
+                <label>
+                  <span>Finale</span>
+                  <select
+                    v-model="phaseForm.knockout.finalBestOf"
+                    aria-label="Finale: Best of"
+                    :disabled="phasesLocked"
+                  >
+                    <option :value="null">
+                      wie Phase (Bo{{ phaseForm.knockout.rules.bestOf }})
+                    </option>
+                    <option v-for="n in BEST_OF_OPTIONS" :key="n" :value="n">
+                      Best of {{ n }}
+                    </option>
+                  </select>
+                </label>
               </PhaseCard>
             </div>
             <p v-if="!phasesLocked && setupError" class="pd-muted">{{ setupError }}</p>
@@ -630,7 +660,7 @@ onUnmounted(() => feed.close())
                   <div>
                     <h3>{{ phaseLabel(stage.type) }}</h3>
                     <p class="pd-muted">
-                      Bo{{ stage.bestOf }} · {{ stage.startScore }} ·
+                      {{ bestOfSummary(stage) }} · {{ stage.startScore }} ·
                       {{ outModeLabel(stage.outMode) }}
                     </p>
                   </div>

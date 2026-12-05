@@ -4,9 +4,8 @@
 import { computed } from 'vue'
 import { START_SCORES, type OutMode, type StageType } from '@pipod/shared'
 import type { PhaseRules } from '../phaseForm'
-import { outModeLabel, phaseLabel } from '../phases'
+import { BEST_OF_OPTIONS, outModeLabel, phaseLabel } from '../phases'
 
-const BEST_OF_OPTIONS = [1, 3, 5, 7, 9, 11]
 const OUT_MODES: OutMode[] = ['single', 'double']
 
 const props = defineProps<{

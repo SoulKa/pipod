@@ -99,6 +99,9 @@ export interface KnockoutStage extends StageBase {
   type: 'knockout'
   /** How many advance from each group; null when there is no group phase to cut. */
   qualifiersPerGroup: number | null
+  /** Semi-final / final match length; null plays them over `bestOf`. */
+  semifinalBestOf: number | null
+  finalBestOf: number | null
 }
 
 /** One phase of a tournament. Its name and play order follow from `type`. */

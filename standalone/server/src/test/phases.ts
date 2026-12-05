@@ -14,6 +14,8 @@ export const knockoutPhase = (over: Partial<KnockoutPhaseInput> = {}): KnockoutP
   startScore: 501,
   outMode: 'double',
   qualifiersPerGroup: 2,
+  semifinalBestOf: null,
+  finalBestOf: null,
   ...over,
 })
 
