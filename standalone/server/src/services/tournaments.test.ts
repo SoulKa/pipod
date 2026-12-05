@@ -304,6 +304,84 @@ describe('deleteParticipant', () => {
   })
 })
 
+describe('knockout round lengths', () => {
+  beforeEach(resetDb)
+
+  /** Best-of of every bracket match, by round. */
+  function bestOfByRound(tournamentId: string): Record<number, number[]> {
+    const knockout = repo.getKnockoutStage(tournamentId)!
+    const byRound: Record<number, number[]> = {}
+    for (const m of repo.listStageMatches(knockout.id)) (byRound[m.round] ??= []).push(m.bestOf)
+    return byRound
+  }
+
+  it('plays every round over the phase best-of when nothing is overridden', () => {
+    const { tournament } = withPlayers(8)
+    startTournament(tournament.id, knockoutOnly({ bestOf: 3 }))
+    expect(bestOfByRound(tournament.id)).toEqual({ 0: [3, 3, 3, 3], 1: [3, 3], 2: [3] })
+  })
+
+  it('gives the semi-finals and the final their own length', () => {
+    const { tournament } = withPlayers(8)
+    startTournament(tournament.id, knockoutOnly({ bestOf: 3, semifinalBestOf: 5, finalBestOf: 7 }))
+    expect(bestOfByRound(tournament.id)).toEqual({ 0: [3, 3, 3, 3], 1: [5, 5], 2: [7] })
+  })
+
+  it('overrides only the rounds that are set', () => {
+    const { tournament } = withPlayers(4)
+    startTournament(tournament.id, knockoutOnly({ bestOf: 1, finalBestOf: 5 }))
+    expect(bestOfByRound(tournament.id)).toEqual({ 0: [1, 1], 1: [5] })
+  })
+
+  it('counts from the end, so a bracket with byes still finds its final', () => {
+    // Five players fill an eight-slot bracket: three rounds, some first-round byes.
+    const { tournament } = withPlayers(5)
+    startTournament(tournament.id, knockoutOnly({ bestOf: 1, semifinalBestOf: 3, finalBestOf: 5 }))
+    expect(bestOfByRound(tournament.id)).toMatchObject({ 1: [3, 3], 2: [5] })
+  })
+
+  it('makes a lone match the final, with no semi-finals to apply', () => {
+    const { tournament } = withPlayers(2)
+    const [final] = startTournament(
+      tournament.id,
+      knockoutOnly({ bestOf: 1, semifinalBestOf: 3, finalBestOf: 5 }),
+    )
+    expect(final!.bestOf).toBe(5)
+  })
+
+  it('applies to a bracket drawn after the group phase', () => {
+    const { tournament } = withPlayers(4)
+    const groupMatches = startTournament(
+      tournament.id,
+      groupThenKnockout(
+        { bestOf: 1, groupCount: 1 },
+        { bestOf: 1, qualifiersPerGroup: 4, semifinalBestOf: 3, finalBestOf: 5 },
+      ),
+    )
+    // The group phase keeps its own length.
+    expect(groupMatches.every((m) => m.bestOf === 1)).toBe(true)
+    groupMatches.forEach((m) => reportLeg(m.id, 0, m.participantAId!))
+    advancePhases(tournament.id)
+
+    expect(bestOfByRound(tournament.id)).toEqual({ 0: [3, 3], 1: [5] })
+  })
+
+  it('stores the overrides, and older clients that omit them get none', () => {
+    const { tournament } = withPlayers(4)
+    configurePhases(tournament.id, knockoutOnly({ semifinalBestOf: 5, finalBestOf: 7 }))
+    expect(repo.getKnockoutStage(tournament.id)).toMatchObject({
+      semifinalBestOf: 5,
+      finalBestOf: 7,
+    })
+
+    const legacy = configurePhasesSchema.parse({
+      group: null,
+      knockout: { bestOf: 3, startScore: 501, outMode: 'double', qualifiersPerGroup: 2 },
+    })
+    expect(legacy.knockout).toMatchObject({ semifinalBestOf: null, finalBestOf: null })
+  })
+})
+
 describe('tournamentChampion', () => {
   beforeEach(resetDb)
 

@@ -5,7 +5,14 @@ import { currentPhaseTab, PLAYERS_TAB, ROTATE_MS, useViewerTabs } from './viewer
 
 const rules = { tournamentId: 't1', bestOf: 3, startScore: 501, outMode: 'double' } as const
 const group: Stage = { id: 'g', type: 'group', groupCount: 1, ...rules }
-const knockout: Stage = { id: 'ko', type: 'knockout', qualifiersPerGroup: null, ...rules }
+const knockout: Stage = {
+  id: 'ko',
+  type: 'knockout',
+  qualifiersPerGroup: null,
+  semifinalBestOf: null,
+  finalBestOf: null,
+  ...rules,
+}
 const matchIn = (stageId: string) => ({ id: `${stageId}-m`, stageId }) as Match
 
 describe('currentPhaseTab', () => {

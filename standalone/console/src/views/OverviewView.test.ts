@@ -64,7 +64,14 @@ const rules = { tournamentId: 't1', bestOf: 3, startScore: 501, outMode: 'double
 function stage(kind: 'knockout' | 'group' = 'knockout'): Stage {
   return kind === 'group'
     ? { id: 'g', type: 'group', groupCount: 1, ...rules }
-    : { id: 'ko', type: 'knockout', qualifiersPerGroup: null, ...rules }
+    : {
+        id: 'ko',
+        type: 'knockout',
+        qualifiersPerGroup: null,
+        semifinalBestOf: null,
+        finalBestOf: null,
+        ...rules,
+      }
 }
 
 function setDetail(status: TournamentStatus, stages: Stage[], matches: Match[]): void {

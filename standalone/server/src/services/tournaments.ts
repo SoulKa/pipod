@@ -6,6 +6,7 @@ import type {
   ConfigurePhasesInput,
   Floor,
   GroupStage,
+  KnockoutStage,
   Match,
   Participant,
   Stage,
@@ -359,6 +360,7 @@ function generateStage(stage: Stage): Match[] {
 
     const bracket = generateSingleElimination(seedIds)
     const idByLocal = new Map(bracket.map((m) => [m.localId, nanoid()] as const))
+    const finalRound = Math.max(...bracket.map((m) => m.round))
 
     for (const m of bracket) {
       insertMatch(
@@ -366,6 +368,7 @@ function generateStage(stage: Stage): Match[] {
         {
           round: m.round,
           slot: m.slot,
+          bestOf: knockoutRoundBestOf(stage, finalRound - m.round),
           participantAId: m.aId,
           participantBId: m.bId,
           status: m.aId && m.bId ? 'ready' : 'pending',
@@ -396,11 +399,21 @@ function generateStage(stage: Stage): Match[] {
   return generated
 }
 
+/**
+ * Match length for a bracket round, counted from the end (0 = final, 1 = semi-finals).
+ * A bracket too small for semi-finals simply never asks for them.
+ */
+export function knockoutRoundBestOf(stage: KnockoutStage, roundsFromEnd: number): number {
+  if (roundsFromEnd === 0) return stage.finalBestOf ?? stage.bestOf
+  if (roundsFromEnd === 1) return stage.semifinalBestOf ?? stage.bestOf
+  return stage.bestOf
+}
+
 /** Insert a match, filling in stage-level defaults. */
 function insertMatch(
   stage: Stage,
   fields: Pick<Match, 'round' | 'slot' | 'participantAId' | 'participantBId' | 'status'> &
-    Partial<Pick<Match, 'groupId' | 'nextMatchId' | 'nextSlot'>>,
+    Partial<Pick<Match, 'groupId' | 'nextMatchId' | 'nextSlot' | 'bestOf'>>,
   id: string = nanoid(),
 ): void {
   db.insert(matches)
@@ -413,7 +426,7 @@ function insertMatch(
       slot: fields.slot,
       participantAId: fields.participantAId ?? null,
       participantBId: fields.participantBId ?? null,
-      bestOf: stage.bestOf,
+      bestOf: fields.bestOf ?? stage.bestOf,
       startScore: stage.startScore,
       outMode: stage.outMode,
       floorId: null,

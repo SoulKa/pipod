@@ -127,6 +127,8 @@ describe('AdminView phase setup', () => {
     startScore: 301,
     outMode: 'single',
     qualifiersPerGroup: null,
+    semifinalBestOf: null,
+    finalBestOf: null,
   }
 
   const toggle = (view: Awaited<ReturnType<typeof mountAdmin>>, phase: string) =>
@@ -173,9 +175,34 @@ describe('AdminView phase setup', () => {
 
     expect(api.startTournament).toHaveBeenCalledWith('t1', {
       group: null,
-      knockout: { bestOf: 3, startScore: 501, outMode: 'double', qualifiersPerGroup: 2 },
+      knockout: {
+        bestOf: 3,
+        startScore: 501,
+        outMode: 'double',
+        qualifiersPerGroup: 2,
+        semifinalBestOf: null,
+        finalBestOf: null,
+      },
     })
     expect(api.configurePhases).not.toHaveBeenCalled()
+  })
+
+  it('sets the semi-final and final length apart from the phase', async () => {
+    const view = await mountAdmin('setup', 'setup', { participants: players })
+    await view.find('.tournament-list button').trigger('click')
+    await flushPromises()
+    await view.find('[aria-label="Halbfinale: Best of"]').setValue('5')
+    await view.find('[aria-label="Finale: Best of"]').setValue('7')
+
+    const start = view.findAll('button').find((b) => b.text() === 'Turnier starten')!
+    await start.trigger('click')
+    await flushPromises()
+
+    expect(vi.mocked(api.startTournament).mock.calls[0]![1].knockout).toMatchObject({
+      bestOf: 3,
+      semifinalBestOf: 5,
+      finalBestOf: 7,
+    })
   })
 
   it('edits a phase rule through the shared card', async () => {

@@ -35,7 +35,14 @@ const rulesOf = ({ bestOf, startScore, outMode }: Stage): PhaseRules => ({
 export function usePhaseForm(detail: Ref<TournamentDetail | null>) {
   const form = reactive({
     group: { enabled: true, rules: defaultRules(), groupCount: 2 },
-    knockout: { enabled: true, rules: defaultRules(), qualifiersPerGroup: 2 },
+    knockout: {
+      enabled: true,
+      rules: defaultRules(),
+      qualifiersPerGroup: 2,
+      // null = play these rounds over the phase's own best-of.
+      semifinalBestOf: null as number | null,
+      finalBestOf: null as number | null,
+    },
   })
 
   /** Load the saved setup, or the defaults for a tournament that has none yet. */
@@ -44,6 +51,9 @@ export function usePhaseForm(detail: Ref<TournamentDetail | null>) {
     const knockout = stages.find((stage) => stage.type === 'knockout')
     form.group.enabled = !stages.length || !!group
     form.knockout.enabled = !stages.length || !!knockout
+    // Round overrides are easy to miss on a new tournament, so they never carry over.
+    form.knockout.semifinalBestOf = knockout?.semifinalBestOf ?? null
+    form.knockout.finalBestOf = knockout?.finalBestOf ?? null
     if (group) {
       form.group.rules = rulesOf(group)
       form.group.groupCount = group.groupCount
@@ -72,7 +82,12 @@ export function usePhaseForm(detail: Ref<TournamentDetail | null>) {
   const input = computed<ConfigurePhasesInput>(() => ({
     group: form.group.enabled ? { ...form.group.rules, groupCount: form.group.groupCount } : null,
     knockout: form.knockout.enabled
-      ? { ...form.knockout.rules, qualifiersPerGroup: form.knockout.qualifiersPerGroup }
+      ? {
+          ...form.knockout.rules,
+          qualifiersPerGroup: form.knockout.qualifiersPerGroup,
+          semifinalBestOf: form.knockout.semifinalBestOf,
+          finalBestOf: form.knockout.finalBestOf,
+        }
       : null,
   }))
 

@@ -29,10 +29,10 @@ import {
  * the 0005 migration backfilled older rows), so the fallback never decides anything.
  */
 function toStage(row: typeof stages.$inferSelect): Stage {
-  const { groupCount, qualifiersPerGroup, ...base } = row
+  const { groupCount, qualifiersPerGroup, semifinalBestOf, finalBestOf, ...base } = row
   return base.type === 'group'
     ? { ...base, type: 'group', groupCount: groupCount ?? 1 }
-    : { ...base, type: 'knockout', qualifiersPerGroup }
+    : { ...base, type: 'knockout', qualifiersPerGroup, semifinalBestOf, finalBestOf }
 }
 
 export const repo = {
